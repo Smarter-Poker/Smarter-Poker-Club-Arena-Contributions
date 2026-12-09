@@ -363,11 +363,17 @@ export class TableWebSocket {
           import('../core/MasterBus').then(
             ({ masterBus }) => {
               masterBus.emit('TIME_BANK_ACTIVATED', {
-                playerId: payload.player_id,
+                // At an anonymous table the engine sends the seat's per-table
+                // alias (never an account id), the seat and `anonymous: true`
+                // (review E2, 2026-12-09); the player's own client knows its
+                // activation by that seat.
+                playerId: typeof payload.player_id === 'string' ? payload.player_id : '',
                 tableId: payload.table_id,
                 secondsGranted: payload.additional_seconds,
                 usesRemaining: payload.uses_remaining ?? 0,
                 totalRemaining: payload.total_remaining ?? 0,
+                ...(typeof payload.seat === 'number' ? { seat: payload.seat } : {}),
+                ...(payload.anonymous === true ? { anonymous: true } : {}),
               });
             },
             (err) => console.warn('[TableWS] Failed to import MasterBus:', err)

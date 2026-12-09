@@ -117,11 +117,11 @@ describe('a time bank reports on the hero seat, not through a popup', () => {
   });
 
   it('clears the arm when the engine actually redeems the bank', () => {
-    const redeem = TABLE_PAGE.indexOf('if (evtPlayerId === userId) {');
+    // The hero test is `evtIsHero` since review E2 (2026-12-09): the account id,
+    // or the seat when an anonymous table sends an alias.
+    const redeem = TABLE_PAGE.indexOf('if (evtIsHero) {');
     expect(redeem).toBeGreaterThan(-1);
-    expect(sliceBlockAfter(TABLE_PAGE, 'if (evtPlayerId === userId) {')).toContain(
-      'setTimeBankArmed(false)'
-    );
+    expect(sliceBlockAfter(TABLE_PAGE, 'if (evtIsHero) {')).toContain('setTimeBankArmed(false)');
   });
 
   it('SeatSlot renders the armed state and repaints when it changes', () => {

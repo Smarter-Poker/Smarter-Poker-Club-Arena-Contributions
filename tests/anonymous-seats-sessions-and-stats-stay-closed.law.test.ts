@@ -244,6 +244,14 @@ describe('the browser opens voice and club presence privately and keys presence 
       /presence: \{ key: uid \}/
     );
   });
+  it('table voice names peers by a random voice key and announces only a seat (review E2)', () => {
+    const voice = src('src/services/VoiceSignalService.ts');
+    expect(voice).toContain("readonly voiceKey: string = randomPresenceKey('voice');");
+    expect(voice).toContain('presence: { key: this.voiceKey }');
+    expect(voice).toContain('channel.track?.({ seat: this.state.seat, joinedAt: Date.now() })');
+    expect(voice).not.toMatch(/presence: \{ key: this\.userId \}/);
+    expect(voice).not.toMatch(/from: this\.userId/);
+  });
 });
 
 describe('only the policy file waits for the daily window', () => {
@@ -294,7 +302,9 @@ describe('hand_history: an anonymous hand is not readable directly', () => {
     /* Production makes every new view security_invoker (trg_new_view_respects_the_caller),
        so without this the restriction above would empty the view of anonymous hands. */
     const sql = squash(code(read(WINDOW)));
-    const alter = sql.indexOf('ALTER VIEW public.hand_history_for_viewer SET (security_invoker = false);');
+    const alter = sql.indexOf(
+      'ALTER VIEW public.hand_history_for_viewer SET (security_invoker = false);'
+    );
     const policy = sql.indexOf('CREATE POLICY anonymous_hands_are_read_through_the_viewer');
     expect(alter).toBeGreaterThan(-1);
     expect(alter).toBeLessThan(policy);

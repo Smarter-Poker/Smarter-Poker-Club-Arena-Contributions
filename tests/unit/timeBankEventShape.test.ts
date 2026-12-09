@@ -78,4 +78,26 @@ describe('time bank events survive the hub', () => {
     // disagreed with an engine that had started a fresh 20.
     expect(sub).toMatch(/resetTimer\(seconds\)/);
   });
+
+  it('recognises the hero by seat when an anonymous table sends an alias (review E2)', () => {
+    // At an anonymous table the engine's public time_bank_activated carries the
+    // seat's alias, the seat and anonymous: true, never the account id. The
+    // hero's own client must still see its own activation.
+    const sub = SRC.slice(
+      SRC.indexOf("useMasterBusSubscription('TIME_BANK_ACTIVATED'"),
+      SRC.indexOf("useMasterBusSubscription('TIME_BANK_ACTIVATED'") + 4200
+    );
+    expect(sub).toMatch(/const evtIsHero =\s*evtPlayerId === userId \|\|/);
+    expect(sub).toContain('payload.anonymous === true');
+    expect(sub).toContain('payload.seat === resolveHeroSeat()');
+    expect(sub).toMatch(/if \(evtIsHero\) \{/);
+    expect(sub).not.toMatch(/if \(evtPlayerId === userId\) \{/);
+    const ws = readFileSync(resolve(__dirname, '../../src/services/TableWebSocket.ts'), 'utf8');
+    const forward = ws.slice(
+      ws.indexOf("event: 'time_bank_activated'"),
+      ws.indexOf("event: 'time_bank_activated'") + 1400
+    );
+    expect(forward).toContain('seat: payload.seat');
+    expect(forward).toContain('anonymous: true');
+  });
 });

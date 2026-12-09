@@ -469,7 +469,13 @@ export function useTableChat(
           type: 'SYSTEM',
           playerId: data.playerId,
           playerName: 'System',
-          content: `Player ${data.playerId.substring(0, 4)} activated Time Bank (+${data.secondsGranted}s)`,
+          // An anonymous table's broadcast carries an alias, never an account
+          // id, and names its seat (review E2): say the seat, as the felt does.
+          content: `Player ${
+            data.anonymous === true && typeof data.seat === 'number' && data.seat > 0
+              ? data.seat
+              : String(data.playerId ?? '').substring(0, 4)
+          } activated Time Bank (+${data.secondsGranted}s)`,
           timestamp: new Date(),
         };
         return [...prev.slice(-49), sysMsg];

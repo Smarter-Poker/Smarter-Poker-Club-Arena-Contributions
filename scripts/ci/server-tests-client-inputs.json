@@ -37,6 +37,7 @@
       "server/src/http/aRefusedRequestNeverRan.law.test.ts",
       "server/src/http/theSameActionAppliesOnce.law.test.ts"
     ],
+    "src/services/RoomService.ts": ["server/src/services/HorseTableGestures.test.ts"],
     "src/services/TableService.ts": ["server/src/engine/BombPotPersistenceSkipsNoopWrites.test.ts"],
     "src/services/ThrowableService.ts": ["server/src/services/HorseTableGestures.test.ts"],
     "src/services/cashGameLobby.ts": [

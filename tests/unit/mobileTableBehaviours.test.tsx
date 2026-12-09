@@ -193,7 +193,7 @@ describe('table chat renders on cash tables only', () => {
      it rather than restating it. */
   const decl = TABLE_PAGE.slice(
     TABLE_PAGE.indexOf('const socialFeaturesAllowed ='),
-    TABLE_PAGE.indexOf('const { speakingPlayerIds }')
+    TABLE_PAGE.indexOf('const { speakingSeats }')
   );
 
   it('excludes every tournament format (MTT, Spin, Sit-n-Go)', () => {

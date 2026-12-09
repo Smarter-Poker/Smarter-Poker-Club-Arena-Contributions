@@ -1619,14 +1619,21 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
             // Preserve the opponent-timer message without retaining a channel.
             this.detachTableWork(
               'broadcastTimeBankActivation',
-              broadcastTimeBankActivation(this.tableId, {
-                player_id: userId,
-                table_id: this.tableId,
-                additional_seconds: grantedSeconds,
-                auto_activated: true,
-                uses_remaining: usesAfterActivation,
-                unlimited_activations: bank?.unlimitedActivations === true,
-              })
+              broadcastTimeBankActivation(
+                this.tableId,
+                this.timeBankActivationForPublicChannel(
+                  {
+                    player_id: userId,
+                    table_id: this.tableId,
+                    additional_seconds: grantedSeconds,
+                    auto_activated: true,
+                    uses_remaining: usesAfterActivation,
+                    unlimited_activations: bank?.unlimitedActivations === true,
+                  },
+                  userId,
+                  seat
+                )
+              )
             );
 
             // FIX 125 + 2026-04-14 spam fix: warn ONLY at the last 1 remaining
@@ -2046,15 +2053,22 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
       // Preserve the opponent-timer message without retaining a channel.
       this.detachTableWork(
         'broadcastTimeBankActivation',
-        broadcastTimeBankActivation(this.tableId, {
-          player_id: userId,
-          table_id: this.tableId,
-          additional_seconds: bankSeconds,
-          uses_remaining: bank?.usesRemaining ?? 0,
-          total_remaining: bank?.remainingSeconds ?? 0,
-          unlimited_activations: bank?.unlimitedActivations === true,
-          auto_activated: false,
-        })
+        broadcastTimeBankActivation(
+          this.tableId,
+          this.timeBankActivationForPublicChannel(
+            {
+              player_id: userId,
+              table_id: this.tableId,
+              additional_seconds: bankSeconds,
+              uses_remaining: bank?.usesRemaining ?? 0,
+              total_remaining: bank?.remainingSeconds ?? 0,
+              unlimited_activations: bank?.unlimitedActivations === true,
+              auto_activated: false,
+            },
+            userId,
+            player.seat
+          )
+        )
       );
 
       // FIX 125 + 2026-04-14 spam fix: warn ONLY at the last 1 remaining (or 0

@@ -74,7 +74,8 @@ export function VoiceControls({ tableId, userId }: VoiceControlsProps) {
     isJoined,
     isMuted,
     isTransmitting,
-    speakingPlayerIds,
+    speakingSeats,
+    seat: ownSeat,
     peerStates,
     error,
     status,
@@ -118,8 +119,8 @@ export function VoiceControls({ tableId, userId }: VoiceControlsProps) {
   }, [releaseHold, stopTalking]);
 
   const othersSpeaking = useMemo(
-    () => speakingPlayerIds.filter((id) => id !== userId),
-    [speakingPlayerIds, userId]
+    () => speakingSeats.filter((seat) => seat !== ownSeat),
+    [speakingSeats, ownSeat]
   );
 
   const failedPeers = useMemo(
