@@ -64,6 +64,13 @@ import {
   tournamentRowUnitCents,
 } from '../tournament/details/types';
 import type { PayoutPlace } from '../tournament/details/types';
+import {
+  satelliteLeftOverLine,
+  satelliteNextSeatLine,
+  satellitePlanMoney,
+  satelliteSeatsLine,
+  useSatellitePlanFor,
+} from '../tournament/details/useSatelliteAwardPlan';
 import { staffTickLine, tickIsStale } from './cashGameTick';
 import { lobbyDayStart } from './lobbyDay';
 import { titleCase } from '../../utils/titleCase';
@@ -925,6 +932,10 @@ export default function GameLobbyPanel(props: GameLobbyPanelProps) {
    * then corrected.
    */
   const panelUnitCents = useMemo(() => tournamentRowUnitCents(tournament), [tournament]);
+  /* The plan the satellite pays (frozen) or the current pool would pay
+     (provisional), the same read Rewards prints (2026-12-09). */
+  const panelSatellitePlan = useSatellitePlanFor(panelIsSatellite ? tournament : null).plan;
+  const panelPlanMoney = satellitePlanMoney(panelUnitCents);
 
   const cashRaw = isCash ? (entry.raw as LobbyTableRow) : null;
   /* One helper, so the panel and the card behind it cannot quote different
@@ -1569,12 +1580,27 @@ export default function GameLobbyPanel(props: GameLobbyPanelProps) {
                   {tournament && panelIsSatellite ? (
                     <div className="glp__satellite-payouts">
                       <p>
-                        <strong>
-                          {guaranteedTickets > 0
-                            ? `${guaranteedTickets} ${guaranteedTickets === 1 ? 'Ticket' : 'Tickets'} Guaranteed`
-                            : 'Tournament Entry Tickets'}
+                        <strong data-testid="glp-satellite-seats">
+                          {panelSatellitePlan
+                            ? satelliteSeatsLine(panelSatellitePlan)
+                            : guaranteedTickets > 0
+                              ? `${guaranteedTickets} ${guaranteedTickets === 1 ? 'Ticket' : 'Tickets'} Guaranteed`
+                              : 'Tournament Entry Tickets'}
                         </strong>
                       </p>
+                      {panelSatellitePlan &&
+                        satelliteLeftOverLine(panelSatellitePlan, panelPlanMoney) && (
+                          <p>{satelliteLeftOverLine(panelSatellitePlan, panelPlanMoney)}</p>
+                        )}
+                      {panelSatellitePlan &&
+                        satelliteNextSeatLine(panelSatellitePlan, panelPlanMoney) && (
+                          <p>{satelliteNextSeatLine(panelSatellitePlan, panelPlanMoney)}</p>
+                        )}
+                      {panelSatellitePlan?.provisional && (
+                        <p className="glp__note">
+                          Provisional. The Plan Is Fixed When Late Registration And Rebuys Close.
+                        </p>
+                      )}
                       <p>{satelliteDestination || 'Loading Satellite Destination...'}</p>
                       <p>
                         Each Qualifier Receives A Target Tournament Entry. Additional Tickets Are

@@ -1,0 +1,7 @@
+{
+  "_owner": "fix/satellite-client-lane",
+  "_comment": "20261209012118 a_satellite_shows_the_seats_its_current_pool_would_pay: the satellite plan formula as one pure function and a read-only projection of the plan the current pool would freeze to; read by Club Arena Rewards, the lobby panel, the arena page and the table HUD.",
+  "tables": [],
+  "functions": ["fn_ca_satellite_plan_from_pool", "fn_ca_satellite_projected_plan"],
+  "columns": {}
+}

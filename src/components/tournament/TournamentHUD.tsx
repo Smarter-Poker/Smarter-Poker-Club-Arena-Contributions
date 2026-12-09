@@ -98,6 +98,12 @@ import {
   tournamentEntryWindow,
   tournamentEntryWindowOpen,
 } from '../../utils/tournamentEntryWindow';
+import {
+  satelliteBubbleLine,
+  satellitePlanMoney,
+  useSatellitePlanFor,
+} from './details/useSatelliteAwardPlan';
+import { tournamentUnitCents } from '../../../server/src/tournament/tournamentUnit';
 
 /** Fit the longer numeric labels inside the existing painted dock columns. */
 const DockFitText = memo(
@@ -1017,6 +1023,11 @@ const TournamentHUDInner = memo(function TournamentHUDInner({
   }, [scopeKey, readsField, hidden, live, running]);
 
   const shownPaid = useMemo(() => (row ? tournamentPaidPlaces(row) : null), [row]);
+  /* THE SEAT BUBBLE (2026-12-09): a satellite's dock says how many seats the
+     plan pays (frozen, or the current pool's projection while entry is open)
+     and how far the field is from them, with the left over when there is one.
+     The same read Rewards prints; nothing for any other event. */
+  const satellitePlan = useSatellitePlanFor(hidden ? null : row).plan;
   if (hidden) return null;
   /* The row has not been read yet (or the read is failing and being retried).
      The page has already reserved the dock's band and stood the action bar on
@@ -1287,6 +1298,44 @@ const TournamentHUDInner = memo(function TournamentHUDInner({
               <span className="tournament-dock__value">{shownPlayers}</span>
             </div>
           )}
+
+          {/* Satellite seats and the distance to them. */}
+          {satellitePlan &&
+            shownPlayers !== undefined &&
+            (() => {
+              const bubble = satelliteBubbleLine(satellitePlan, shownPlayers);
+              const embed = (row as { arena?: unknown }).arena;
+              const club = (
+                Array.isArray(embed) ? (embed[0] ?? null) : (embed ?? null)
+              ) as Parameters<typeof tournamentUnitCents>[0];
+              const leftOver =
+                satellitePlan.remainderValue > 0 && satellitePlan.remainderPosition !== null
+                  ? satellitePlanMoney(tournamentUnitCents(club))(satellitePlan.remainderValue)
+                  : null;
+              return (
+                <div
+                  className="tournament-dock__seg tournament-dock__seg--wide"
+                  data-testid="hud-satellite-seats"
+                  data-provisional={satellitePlan.provisional ? 'true' : 'false'}
+                  aria-label={[bubble, leftOver ? `Left Over ${leftOver}` : null]
+                    .filter(Boolean)
+                    .join(' · ')}
+                >
+                  <DockFitText
+                    className="tournament-dock__label"
+                    fitKey={`sat-${leftOver ?? ''}-${satellitePlan.provisional}`}
+                  >
+                    {satellitePlan.provisional ? 'Seats Now' : 'Seats'}
+                    {leftOver !== null && (
+                      <span className="tournament-dock__sublabel"> Left Over {leftOver}</span>
+                    )}
+                  </DockFitText>
+                  <DockFitText className="tournament-dock__value" fitKey={bubble}>
+                    {bubble}
+                  </DockFitText>
+                </div>
+              );
+            })()}
 
           {/* Finalized place-prize ladder; bounties are separate awards. */}
           {shownPaid !== null && (
