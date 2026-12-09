@@ -3581,6 +3581,11 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     "Hold'em Strategy"
   ),
   flag(
+    'holdemFacingBetIsPlannedOnOwnEvidence',
+    "2026-12-08 PLO lead-16 worker holdem-honest-v2 (lead's ruling: build the successor the 2026-12-08 grade of holdemFacingBetIsTwoSidedAndRecencyPriced points to, one new default-OFF option). Default off (read === true). No-limit hold'em cash (table and Lightning), one board, heads-up at the wager, turn and river, facing the street's first bet or a raise of the Horse's own first wager, the decision a fold or a call (HorseHoldemFacingBetOwnEvidence): his shares from people's cell, his lifetime/7d HUD honesty/value shift and his own shown record; it acts only on a bettor with evidence of his own, only in the direction that evidence points (call -> fold when it makes him more honest than people, fold -> call when less), and only when P(the alternative is better) >= 0.75; the turn call is priced with the river played to the plan of HorseHoldemTurnRiverPlan (by rank/suit classes), never as a showdown. Unread bettors keep the live decision. Runs after holdemRiverFacingBetPriorIsPeopleMeasured and does not replace it; reads no other option's switch. Never raises; pure arithmetic, public actions, shown cards and the Horse's own cards only, no identity, no random draw. Off: byte-identical.",
+    "Hold'em Strategy"
+  ),
+  flag(
     'holdemCashAdaptationParityIsPriced',
     "2026-12-06 NLH cash Wave-2 adaptation parity (owner explicit order 2026-12-06 14:35 CST: upgrade NLH cash with Wave-2 adaptation parity and Burls exploitation). Default off (read === true). No-limit hold'em cash (table and Lightning), one board: (1) extends turn bluffing beyond checked-through flops to barrel (agg) and probe (vsAgg) lines using lifetime + 7d recency + live-session turn fold records over people's line priors; (2) replaces the hard !tightOpener preflop veto, f3bScale <= 1.45 cap and coin flips with deterministic EV-priced light 3-bets and squeezes reading raiserFoldTo3Bet (HorsePreflop); (3) adds NLH Wave-2 adaptation parity (HorseHoldemCashAdaptationParity): sizing-elasticity curve (<=0.70 vs >0.70 pot), small-bet range protection (<0.40 pot weak upsize and strong-hand check-trap on deep stacks, guarded by effStack and mind !== false), deep-stack dynamic turn realization, and seat-relative IP/OOP aggression (actsAfterPostflop). Pure arithmetic, zero unshown opponent cards, zero identity checks, zero random draws. Off: byte-identical.",
     "Hold'em Strategy"
@@ -12231,6 +12236,48 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'holdem_facing_bet_two_sided_unpriced',
     'HorseLogic.holdemFacingBetTwoSided (holdemFacingBetIsTwoSidedAndRecencyPriced)',
     'heads-up NLH cash turn or river facing a wager or raise could not be priced two-sided: the existing action stands',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_own_evidence_call',
+    'HorseLogic.holdemFacingBetOwnEvidence (holdemFacingBetIsPlannedOnOwnEvidence)',
+    'a heads-up NLH cash turn or river fold facing a bet or a raise became a call: the bettor has evidence of his own pointing to more bluffs than people, and the call is better at P >= 0.75 (the turn with the river played to a plan)',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_own_evidence_fold',
+    'HorseLogic.holdemFacingBetOwnEvidence (holdemFacingBetIsPlannedOnOwnEvidence)',
+    'a heads-up NLH cash turn or river call facing a bet or a raise became a fold: the bettor has evidence of his own pointing to more value than people, and the fold is better at P >= 0.75 (the turn with the river played to a plan)',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_own_evidence_stands',
+    'HorseLogic.holdemFacingBetOwnEvidence (holdemFacingBetIsPlannedOnOwnEvidence)',
+    'the facing bet was priced on the bettor own evidence and the decision stood (the alternative was not better at P >= 0.75)',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_own_evidence_unread',
+    'HorseLogic.holdemFacingBetOwnEvidence (holdemFacingBetIsPlannedOnOwnEvidence)',
+    'the bettor has no evidence of his own (no shown record in the cell, no HUD shift): the live decision stands, nothing priced',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_own_evidence_direction_holds',
+    'HorseLogic.holdemFacingBetOwnEvidence (holdemFacingBetIsPlannedOnOwnEvidence)',
+    'the bettor evidence points the same way as the decision (an honest bettor and a fold, or a loose one and a call): it stands, nothing priced',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_own_evidence_record_read',
+    'HorseLogic.holdemFacingBetOwnEvidence (holdemFacingBetIsPlannedOnOwnEvidence)',
+    'the bettor own shown record of the cell entered his shares',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_own_evidence_unpriced',
+    'HorseLogic.holdemFacingBetOwnEvidence (holdemFacingBetIsPlannedOnOwnEvidence)',
+    'the facing bet could not be priced on his own evidence: the decision stands',
     "Hold'em Strategy"
   ),
   receipt(

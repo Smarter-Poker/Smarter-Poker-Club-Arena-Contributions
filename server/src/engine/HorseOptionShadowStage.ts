@@ -677,6 +677,11 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
     ['nlh_cash', 'nlh_lightning'],
     ['turn', 'river']
   ),
+  // 2026-12-08 PLO lead-16 holdem-honest-v2: the facing bet or raise priced on the bettor's own evidence, turn planned
+  holdemFacingBetIsPlannedOnOwnEvidence: holdemStage(
+    ['nlh_cash', 'nlh_lightning'],
+    ['turn', 'river']
+  ),
   // 2026-12-06 NLH cash Wave-2 adaptation parity: preflop EV light 3-bet, all-lines turn bluffs, elasticity, small-bet,
   // deep turn realization and seat-relative IP/OOP aggression
   holdemCashAdaptationParityIsPriced: holdemStage(

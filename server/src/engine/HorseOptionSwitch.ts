@@ -394,6 +394,10 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   // 2026-12-06 NLH cash Burls / Wave-2 parity (ship dark): two-sided turn/river facing-bet & facing-raise pricing
   // with 12h/72h recency decay, pooled shift, fold-spiral breaker, continuous 0.40-pot size honesty, and lifetime+7d HUD
   'holdemFacingBetIsTwoSidedAndRecencyPriced',
+  // 2026-12-08 PLO lead-16 holdem-honest-v2 (ship dark): the successor of the two-sided read: the heads-up NLH cash
+  // turn/river facing bet or raise priced on the bettor's OWN evidence only, two-way at P >= 0.75, the turn call with the
+  // river played to a plan
+  'holdemFacingBetIsPlannedOnOwnEvidence',
   // 2026-12-06 NLH cash Wave-2 adaptation parity (ship dark): all-lines turn bluffs with lifetime+7d+session fold reads,
   // deterministic EV-priced light 3-bets/squeezes replacing !tightOpener, sizing elasticity, small-bet range protection,
   // deep-stack turn realization, and seat-relative IP/OOP aggression
@@ -1470,6 +1474,11 @@ const OVERRIDES: Readonly<Partial<Record<keyof HorseDecideOpts & string, Overrid
     HOLDEM,
     'NLH cash (table and Lightning), heads-up, turn and river, facing a wager or raise',
     'two-sided EV facing-bet/raise defence with 12h/72h recency, pooled shift, fold-spiral breaker, 0.40-pot honesty and HUD prior',
+  ],
+  holdemFacingBetIsPlannedOnOwnEvidence: [
+    HOLDEM,
+    'NLH cash (table and Lightning), heads-up, turn and river, facing the first bet or a raise, the decision a call or a fold',
+    'two-way on his own evidence only (shown record or HUD shift), the way it points, at P >= 0.75; the turn call priced with the river played to a plan',
   ],
   holdemCashAdaptationParityIsPriced: [
     HOLDEM,

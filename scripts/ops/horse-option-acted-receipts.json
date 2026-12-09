@@ -3049,6 +3049,21 @@
       "prefixes": ["holdem_facing_bet_two_sided_"],
       "unlessOn": []
     },
+    "holdemFacingBetIsPlannedOnOwnEvidence": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": [
+        "holdem_own_evidence_call",
+        "holdem_own_evidence_direction_holds",
+        "holdem_own_evidence_fold",
+        "holdem_own_evidence_record_read",
+        "holdem_own_evidence_stands",
+        "holdem_own_evidence_unpriced",
+        "holdem_own_evidence_unread"
+      ],
+      "prefixes": [],
+      "unlessOn": []
+    },
     "holdemCashAdaptationParityIsPriced": {
       "releaseDefault": "off",
       "source": "declared",

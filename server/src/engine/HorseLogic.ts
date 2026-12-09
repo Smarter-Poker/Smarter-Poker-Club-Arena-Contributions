@@ -71,6 +71,7 @@ import {
   holdemTurnFacingBetRegionEquities,
   HOLDEM_FACING_BET_OWN_PRIOR_BETS,
   HOLDEM_FACING_BET_TOP_REGIONS,
+  HOLDEM_TURN_FACING_BET_OWN_PRIOR_BETS,
 } from './HorseHoldemFacingBetPeoplePrior.js';
 import {
   holdemBetReadBarrelOf,
@@ -83,15 +84,28 @@ import {
   holdemBetReadWithoutRecordRows,
 } from './HorseHoldemBetRead.js';
 import {
+  HOLDEM_FACING_RAISE_OWN_PRIOR_BETS,
   holdemFacingBetTwoSidedVerdict,
+  holdemFacingRaisePeopleShares,
   holdemFacingRaiseOwnShares,
   holdemFacingWagerAnchorRatio,
   holdemFacingWagerCombinedShares,
   holdemFacingWagerFlopLineOf,
   holdemTurnFacingWagerOwnShares,
+  holdemTurnFacingWagerPeopleShares,
   holdemTurnFacingWagerRegionEquities,
   type HoldemFacingWagerHudInput,
 } from './HorseHoldemFacingBetTwoSided.js';
+import {
+  HOLDEM_OWN_EVIDENCE_Z,
+  holdemOwnEvidenceDirection,
+  holdemOwnEvidenceRiverTakes,
+  holdemOwnEvidenceShares,
+  holdemOwnEvidenceShifted,
+  holdemTurnPlanCells,
+  holdemTurnPlanCellsValue,
+  type HoldemOwnEvidenceShares,
+} from './HorseHoldemFacingBetOwnEvidence.js';
 import {
   HOLDEM_SEAT_REL_PRIOR_3BET,
   HOLDEM_SEAT_REL_PRIOR_FLOP_RAISE,
@@ -7356,6 +7370,16 @@ export interface HorseDecideOpts {
    * Pure math-core EV; zero random draws; zero identity logic; OFF is 100% byte-identical.
    */
   holdemFacingBetIsTwoSidedAndRecencyPriced?: boolean;
+  /**
+   * NLH CASH FACING BET PLANNED ON HIS OWN EVIDENCE (default OFF, read `=== true`; PLO lead-16 holdem-honest-v2,
+   * 2026-12-08; the successor of holdemFacingBetIsTwoSidedAndRecencyPriced): heads-up NLH cash turn and river facing
+   * the street's first bet or a raise of the Horse's own first wager, the decision a fold or a call. Acts only on a
+   * bettor with evidence of his own (a shown record in the cell or a HUD honesty/value shift), only in the direction
+   * that evidence points, only when P(the alternative is better) >= 0.75; the turn call priced with the river played
+   * to a plan (HorseHoldemFacingBetOwnEvidence), never as a showdown. Unread bettors keep the live decision. Runs after
+   * holdemRiverFacingBetPriorIsPeopleMeasured and does not replace it. Reads no other option's switch. Never raises.
+   */
+  holdemFacingBetIsPlannedOnOwnEvidence?: boolean;
   /**
    * NLH CASH WAVE-2 ADAPTATION PARITY (default OFF, read `=== true`; 2026-12-06):
    * Brings full Wave-2 adaptation parity + Burls/TAG NLH Cash upgrades to NLH cash (table and Lightning):
@@ -23220,6 +23244,10 @@ export class HorseLogic {
         // with 12h recency, pooled regime-shift, fold-spiral breaker, and lifetime/7d HUD integration.
         if (opts.holdemFacingBetIsTwoSidedAndRecencyPriced === true)
           decision = this.holdemFacingBetTwoSided(decision, player, gs, vi, opts);
+        // holdemFacingBetIsPlannedOnOwnEvidence (default off): the same spots priced on the bettor's own evidence only,
+        // two-way at P >= 0.75, the turn call with the river played to a plan (after every facing-bet option above)
+        if (opts.holdemFacingBetIsPlannedOnOwnEvidence === true)
+          decision = this.holdemFacingBetOwnEvidence(decision, player, gs, vi, opts);
         // opponentWagerFrequencyPricesTheCall (default off): the heads-up river first bet and the turn first bet after a
         // checked flop priced on his HUD wager frequency, two-sided (after every Hold'em facing-bet option above)
         if (opts.opponentWagerFrequencyPricesTheCall === true)
@@ -43772,6 +43800,283 @@ export class HorseLogic {
       return called;
     } catch {
       if (tele) noteFire('holdem_facing_bet_two_sided_unpriced');
+      return decision;
+    }
+  }
+
+  /**
+   * holdemFacingBetIsPlannedOnOwnEvidence (PLO lead-16 holdem-honest-v2 2026-12-08, default off, read `=== true`): NLH
+   * cash (table and Lightning), one board, heads-up at the wager, TURN or RIVER, facing (F) the street's first bet (the
+   * Horse has nothing in on the street) or (R) a raise of the Horse's own first wager of the street; the decision so far
+   * a FOLD or a CALL. HorseHoldemFacingBetOwnEvidence:
+   *  - his shares: people's cell -> his lifetime/7d HUD shift -> his own shown record of the cell;
+   *  - no own evidence (no shown record in the cell, no HUD shift): the decision stands (fires _unread);
+   *  - a call may become a fold only when his evidence makes him more honest than people (q < q0), a fold a call only
+   *    when it makes him less honest (q > q0); otherwise the decision stands before any equity is computed (fires
+   *    _direction_holds);
+   *  - TURN: the call priced with the river played to the plan (holdemTurnPlanCells / holdemTurnPlanCellsValue, the
+   *    method of holdemTurnRiverPlanOnPeople), his not-top share moved 0.6745 standard errors against the change;
+   *    RIVER: the exact region wins, the price clearing 0.6745 of its error the change's way.
+   * Never raises; reads no other option's switch; draws nothing from fastRandom.
+   */
+  private static holdemFacingBetOwnEvidence(
+    decision: HorseDecision,
+    player: SeatPlayer,
+    gs: HorseGameStateV2,
+    vi: VariantInfo,
+    opts: HorseDecideOpts
+  ): HorseDecision {
+    if (opts.holdemFacingBetIsPlannedOnOwnEvidence !== true) return decision;
+    if (gs.stage !== 'turn' && gs.stage !== 'river') return decision;
+    if (
+      String(gs.gameVariant ?? '').toLowerCase() !== 'nlh' ||
+      vi.isOmaha ||
+      vi.isShortDeck ||
+      vi.isFixedLimit ||
+      vi.holeCount !== 2 ||
+      isTournamentMode(gs) ||
+      gs.bombPot === true ||
+      gs.allInOrFold === true ||
+      ((gs as { communityCards2?: readonly unknown[] }).communityCards2?.length ?? 0) > 0 ||
+      !Array.isArray(player.cards) ||
+      player.cards.length !== 2
+    )
+      return decision;
+    const live = gs.players.filter(
+      (p) => p.seat !== player.seat && !p.is_folded && (!p.is_sitting_out || p.is_all_in)
+    );
+    if (live.length !== 1) return decision;
+    const opp = live[0] as SeatPlayer;
+    const heroStack = Math.max(0, Number(player.stack ?? 0));
+    const heroIn = Math.max(0, Number(player.bet ?? 0));
+    const villainIn = Math.max(0, Number(opp.bet ?? 0));
+    const currentBet = Math.max(Number(gs.currentBet ?? 0), villainIn);
+    const owed = currentBet - heroIn;
+    if (!(owed > 0) || !(heroStack > 0)) return decision;
+    const isCall =
+      decision.action === 'call' || (decision.action === 'all_in' && heroStack <= owed + 0.005);
+    if (decision.action !== 'fold' && !isCall) return decision;
+    const tele = telemetryOn(opts);
+    const river = gs.stage === 'river';
+    try {
+      const history = gs.actionHistory ?? [];
+      const street = gs.stage as 'turn' | 'river';
+      if (history.some((x) => x.stage === street && x.action === 'fold')) return decision;
+      const wagers = history.filter(
+        (x) =>
+          x.stage === street &&
+          (x.action === 'bet' || x.action === 'raise' || x.action === 'all_in')
+      );
+      let kind: 'bet' | 'raise';
+      if (wagers.length === 1 && (wagers[0] as { seat: number }).seat === opp.seat && heroIn === 0)
+        kind = 'bet';
+      else if (
+        wagers.length === 2 &&
+        (wagers[0] as { seat: number }).seat === player.seat &&
+        (wagers[1] as { seat: number }).seat === opp.seat &&
+        heroIn > 0
+      )
+        kind = 'raise';
+      else return decision;
+      const board = gs.communityCards ?? [];
+      if (board.length !== (river ? 5 : 4)) return decision;
+      const toCall = Math.min(owed, heroStack);
+      const pot = Math.max(0, Number(gs.pot ?? 0));
+      const winnable = pot - (owed - toCall);
+      if (!(winnable > toCall)) return decision;
+      // no evidence can be read without memory or a seat id: the decision stands
+      if (opts.mind === false || !opp.user_id) {
+        if (tele) noteFire('holdem_own_evidence_unread');
+        return decision;
+      }
+      const oppId = opp.user_id;
+      const potType = holdemFacingBetPotOf(history);
+      const before = pot - villainIn;
+      const ratio =
+        kind === 'raise'
+          ? holdemFacingWagerAnchorRatio(toCall, winnable)
+          : before > 0
+            ? villainIn / before
+            : 0;
+      const turnLine = river ? null : holdemFacingWagerFlopLineOf(history, opp.seat);
+      // his lifetime + 7-day HUD on this street (public actions and shown cards only)
+      let hud: HoldemFacingWagerHudInput | null = null;
+      {
+        const sk = river ? 'r' : 't';
+        const sizeKey = villainIn / Math.max(1e-9, before) > 0.7 ? 'bg' : 'sm';
+        const wsd = hudStat(oppId, 'nlh', 'sd.wsd', 0.5, false);
+        const ftr = hudStat(oppId, 'nlh', `${sk}.fRaise`, 0.52, false);
+        let wagerOpps = 0;
+        let wagerHits = 0;
+        let vsOpps = 0;
+        let vsHits = 0;
+        const sdSt = hudStat(oppId, 'nlh', `sd.strong.${sk}`, 0.22, false);
+        if (kind === 'raise') {
+          const rb = hudStat(oppId, 'nlh', `${sk}.rBet.hu`, 0.09, false);
+          wagerOpps = rb.n;
+          wagerHits = rb.hits;
+          const vsR = hudStat(oppId, 'nlh', `vs.${sk}.raise.${sizeKey}`, 0.22, false);
+          vsOpps = vsR.n > 0 ? vsR.n : sdSt.n;
+          vsHits = vsR.n > 0 ? vsR.hits : sdSt.hits;
+        } else {
+          const fw = hudRecentFirstWagerRecord(oppId, 'nlh', street, 'hu');
+          if (fw) {
+            wagerOpps = fw.opps;
+            wagerHits = fw.bets;
+          }
+          const vsStab = hudStat(oppId, 'nlh', `vs.${sk}.stab.${sizeKey}`, 0.22, false);
+          const vsLead = hudStat(oppId, 'nlh', `vs.${sk}.lead.${sizeKey}`, 0.22, false);
+          if (vsStab.n + vsLead.n > 0) {
+            vsOpps = vsStab.n + vsLead.n;
+            vsHits = vsStab.hits + vsLead.hits;
+          } else {
+            vsOpps = sdSt.n;
+            vsHits = sdSt.hits;
+          }
+        }
+        if (wagerOpps > 0 || vsOpps > 0 || wsd.n > 0)
+          hud = {
+            kind,
+            street,
+            wagerOpps,
+            wagerHits,
+            valueShownOpps: vsOpps,
+            valueShownHits: vsHits,
+            wsdOpps: wsd.n,
+            wsdHits: wsd.hits,
+            foldToRaiseOpps: ftr.n,
+            foldToRaiseHits: ftr.hits,
+          };
+      }
+      // his shares, and on the turn his river bets after his own turn wager, from his own records (recency-read)
+      const read = holdemBetReadWithRecency(
+        true,
+        (): {
+          sh: HoldemOwnEvidenceShares;
+          riverAfter: ReturnType<typeof holdemFacingBetOwnShares> | null;
+        } => {
+          let sh: HoldemOwnEvidenceShares;
+          if (kind === 'raise')
+            sh = holdemOwnEvidenceShares(
+              holdemFacingRaisePeopleShares(street, potType, ratio),
+              HOLDEM_FACING_RAISE_OWN_PRIOR_BETS,
+              holdemBetReadRaiseOf(oppId, street),
+              hud
+            );
+          else if (river) {
+            const line = holdemFacingBetLineOf(history, opp.seat);
+            sh = holdemOwnEvidenceShares(
+              holdemFacingBetPeopleShares(ratio, line, potType),
+              HOLDEM_FACING_BET_OWN_PRIOR_BETS,
+              holdemBetReadOf(oppId, line, ratio),
+              hud
+            );
+          } else {
+            const line = turnLine as 'b' | 'c' | 'x';
+            sh = holdemOwnEvidenceShares(
+              holdemTurnFacingWagerPeopleShares(ratio, line, potType),
+              HOLDEM_TURN_FACING_BET_OWN_PRIOR_BETS,
+              line === 'x'
+                ? holdemBetReadTurnOf(oppId, ratio)
+                : holdemBetReadTurnLineOf(oppId, line, ratio),
+              hud
+            );
+          }
+          const riverAfter = river
+            ? null
+            : holdemFacingBetOwnShares(ratio, 'b', potType, holdemBetReadOf(oppId, 'b', ratio));
+          return { sh, riverAfter };
+        },
+        holdemDecisionAtMs(gs, opts.decisionTimeMs)
+      );
+      const sh = read.sh;
+      if (!sh.evidence) {
+        if (tele) noteFire('holdem_own_evidence_unread');
+        return decision;
+      }
+      if (tele && sh.shown > 0) noteFire('holdem_own_evidence_record_read');
+      const want = holdemOwnEvidenceDirection(sh, isCall);
+      if (want === null) {
+        if (tele) noteFire('holdem_own_evidence_direction_holds');
+        return decision;
+      }
+      const rake = rakeDrag(
+        winnable + toCall,
+        gs.bigBlind,
+        gs.rakeConfig,
+        dealtHorseTableSize(gs, player.seat)
+      );
+      let takes: boolean;
+      if (river) {
+        const wins = holdemFacingBetRegionWins(player.cards, board);
+        const price = wins ? holdemFacingBetPrice(wins.wins, sh, winnable, toCall, rake) : null;
+        if (price === null) {
+          if (tele) noteFire('holdem_own_evidence_unpriced');
+          return decision;
+        }
+        takes = holdemOwnEvidenceRiverTakes(price, want);
+      } else {
+        const cells = holdemTurnPlanCells(player.cards, board);
+        const plan =
+          cells && read.riverAfter
+            ? holdemTurnPlanCellsValue(
+                cells,
+                holdemOwnEvidenceShifted(
+                  sh.share,
+                  sh.n,
+                  want === 'call' ? -HOLDEM_OWN_EVIDENCE_Z : HOLDEM_OWN_EVIDENCE_Z
+                ),
+                {
+                  toCall,
+                  winnable,
+                  behind: Math.max(
+                    0,
+                    Math.min(heroStack - toCall, Math.max(0, Number(opp.stack ?? 0)))
+                  ),
+                  riverRatio: ratio,
+                  rake,
+                  river: read.riverAfter,
+                  barrels: kind === 'bet' && turnLine === 'x' ? holdemBetReadBarrelOf(oppId) : null,
+                  riverCallZ: HOLDEM_OWN_EVIDENCE_Z,
+                }
+              )
+            : null;
+        if (plan === null) {
+          if (tele) noteFire('holdem_own_evidence_unpriced');
+          return decision;
+        }
+        takes = want === 'call' ? plan.value > 0 : plan.value < 0;
+      }
+      if (!takes) {
+        if (tele) noteFire('holdem_own_evidence_stands');
+        return decision;
+      }
+      if (want === 'fold') {
+        const folded: HorseDecision = { ...decision, action: 'fold' };
+        delete folded.amount;
+        if (tele) {
+          noteFire('holdem_own_evidence_fold');
+          noteDecisionRuleReceipt('holdem_own_evidence_fold', decision, folded);
+        }
+        return folded;
+      }
+      const called = this.legalize(
+        { action: 'call', amount: toCall, thinkTime: 0 },
+        player,
+        gs,
+        vi
+      );
+      if (called.action !== 'call' && called.action !== 'all_in') {
+        if (tele) noteFire('holdem_own_evidence_unpriced');
+        return decision;
+      }
+      if (tele) {
+        noteFire('holdem_own_evidence_call');
+        noteDecisionRuleReceipt('holdem_own_evidence_call', decision, called);
+      }
+      return called;
+    } catch {
+      if (tele) noteFire('holdem_own_evidence_unpriced');
       return decision;
     }
   }

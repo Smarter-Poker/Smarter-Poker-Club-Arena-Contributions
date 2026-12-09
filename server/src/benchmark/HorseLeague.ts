@@ -6081,6 +6081,15 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
     a: { holdemFacingBetIsTwoSidedAndRecencyPriced: true },
     b: {},
   },
+  // 2026-12-08 PLO lead-16 holdem-honest-v2 (default OFF): the facing bet or raise priced on the bettor own evidence,
+  // two-way at P >= 0.75, the turn call with the river played to a plan
+  {
+    name: 'nlh_holdem_facing_bet_is_planned_on_own_evidence',
+    variant: 'nlh',
+    pairs: 6000,
+    a: { holdemFacingBetIsPlannedOnOwnEvidence: true },
+    b: {},
+  },
   // 2026-12-06 NLH cash Wave-2 adaptation parity (default OFF): all-lines turn bluffs, deterministic EV light
   // 3-bets/squeezes replacing !tightOpener, sizing elasticity, small-bet protection, deep turn realization, IP/OOP.
   {

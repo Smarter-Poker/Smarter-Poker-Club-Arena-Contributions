@@ -116,6 +116,9 @@ export const HAND_OPTION_RULE_RECEIPTS = {
   // 2026-12-06 NLH cash Burls / Wave-2 parity: per-hand receipts for two-sided facing-bet/raise defence & adaptation parity
   holdem_facing_bet_two_sided_fold: 'holdemFacingBetIsTwoSidedAndRecencyPriced',
   holdem_facing_bet_two_sided_call: 'holdemFacingBetIsTwoSidedAndRecencyPriced',
+  // PLO lead-16 holdem-honest-v2 2026-12-08: the facing bet priced on the bettor's own evidence (call -> fold, fold -> call)
+  holdem_own_evidence_call: 'holdemFacingBetIsPlannedOnOwnEvidence',
+  holdem_own_evidence_fold: 'holdemFacingBetIsPlannedOnOwnEvidence',
   holdem_cash_adaptation_parity_preflop_changed: 'holdemCashAdaptationParityIsPriced',
   holdem_cash_adaptation_parity_turn_bluff_bet: 'holdemCashAdaptationParityIsPriced',
   holdem_cash_adaptation_parity_opening_changed: 'holdemCashAdaptationParityIsPriced',
@@ -200,6 +203,8 @@ export const HAND_OPTION_RECEIPT_OPTIONS = [
   'omahaSeatRelativeAggressionIsPriced',
   'holdemPremiumFourBetIsOneSize',
   'holdemFacingBetIsTwoSidedAndRecencyPriced',
+  // PLO lead-16 holdem-honest-v2 2026-12-08: the successor, priced on the bettor's own evidence
+  'holdemFacingBetIsPlannedOnOwnEvidence',
   'holdemCashAdaptationParityIsPriced',
   'holdemTournamentPostflopParityIsPriced',
   'holdemTournamentShortStackAndBountyIsPriced',

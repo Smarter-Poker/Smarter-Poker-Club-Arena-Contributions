@@ -1,0 +1,3 @@
+# server/src/engine/aHoldemOwnEvidencePlanIsFast.law.test.ts
+
+`holdemFacingBetIsPlannedOnOwnEvidence`, timed per node in the live order (off then on, five rounds, thread CPU less the major collection, bytes allocated; `src/testing/tailCost.ts`) on the real heads-up NLH cash turn and river facing-wager nodes of `HorseHoldemTailCost.states.ndjson.gz` with a lifetime HUD of his own installed for each opponent, on the nodes where it prices (telemetry off and on), stays within the tail bars of the staged tail law: tail <= 2, max <= 3, allocation <= 1.5, allocation tail <= 2. The whole priced fixture, on over off in alternating rounds (`src/testing/relativeCost.ts`), costs less than 3 times off.

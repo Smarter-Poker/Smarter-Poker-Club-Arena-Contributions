@@ -213,6 +213,8 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   // 2026-12-06 NLH cash Burls / Wave-2 parity: two-sided turn/river facing-bet & raise defence + cash adaptation parity
   holdemFacingBetIsTwoSidedAndRecencyPriced: 'engine/aHoldemCashBurlsParityIsFast.law.test.ts',
   holdemCashAdaptationParityIsPriced: 'engine/aHoldemCashBurlsParityIsFast.law.test.ts',
+  // 2026-12-08 holdem-honest-v2: the class-table turn plan and the river price, timed per node on the real tail nodes
+  holdemFacingBetIsPlannedOnOwnEvidence: 'engine/aHoldemOwnEvidencePlanIsFast.law.test.ts',
   opponentRecordIsOnePerPlayer:
     'engine/opponentRecord/anOpponentIsReadFromHisOneRecordOnHandOne.law.test.ts',
 });
