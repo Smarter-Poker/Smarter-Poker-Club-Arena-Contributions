@@ -27,10 +27,14 @@ const DIR = resolve(ROOT, 'supabase/migrations');
 const MIGRATION = '20261203010144_kingfish_signup_bonus_25_chips_from_union_promo_wallet.sql';
 const sql = readFileSync(resolve(DIR, MIGRATION), 'utf8');
 
-const doorStart = sql.indexOf('CREATE OR REPLACE FUNCTION public.fn_ca_kingfish_signup_bonus(p_user_id uuid)');
+const doorStart = sql.indexOf(
+  'CREATE OR REPLACE FUNCTION public.fn_ca_kingfish_signup_bonus(p_user_id uuid)'
+);
 const doorEnd = sql.indexOf('$function$;', doorStart);
 const door = sql.slice(doorStart, doorEnd);
-const eventStart = sql.indexOf('CREATE OR REPLACE FUNCTION public.fn_ca_kingfish_signup_bonus_on_event()');
+const eventStart = sql.indexOf(
+  'CREATE OR REPLACE FUNCTION public.fn_ca_kingfish_signup_bonus_on_event()'
+);
 const event = sql.slice(eventStart, sql.indexOf('$function$;', eventStart));
 
 describe('every new player who signs up under KingFish gets 25 chips from the union promo wallet', () => {
@@ -42,7 +46,9 @@ describe('every new player who signs up under KingFish gets 25 chips from the un
     expect(sql).toContain(
       'REVOKE ALL ON FUNCTION public.fn_ca_kingfish_signup_bonus(uuid) FROM PUBLIC, anon, authenticated;'
     );
-    expect(sql).toContain('GRANT EXECUTE ON FUNCTION public.fn_ca_kingfish_signup_bonus(uuid) TO service_role;');
+    expect(sql).toContain(
+      'GRANT EXECUTE ON FUNCTION public.fn_ca_kingfish_signup_bonus(uuid) TO service_role;'
+    );
   });
 
   it('pays only a player who signed up under KingFish, the owner of KINGS CLUB', () => {
@@ -61,17 +67,19 @@ describe('every new player who signs up under KingFish gets 25 chips from the un
     expect(door).toContain('v_profile.created_at < v_law_from');
   });
 
-  it('requires a verified phone AND a verified email before any payment', () => {
+  it('requires a verified phone before any payment (the 2026-12-02 email condition is retired)', () => {
     const phone = door.indexOf("'phone_not_verified'");
-    const email = door.indexOf("'email_not_verified'");
     const pay = door.indexOf('fn_promo_disburse(');
     expect(phone).toBeGreaterThan(-1);
-    expect(email).toBeGreaterThan(phone);
-    expect(pay).toBeGreaterThan(email);
+    expect(pay).toBeGreaterThan(phone);
     expect(door).toContain('v_profile.phone_verified IS DISTINCT FROM true');
-    expect(door).toContain('v_profile.email_verified IS TRUE');
-    // a password signup's auto-confirmed auth email is not a verified email
-    expect(door).toMatch(/email_confirmed_at IS NOT NULL\s+AND u\.raw_app_meta_data ->> 'provider' IN \('google', 'apple'\)/);
+    // Dan, 2026-12-08: "they get the chips and diamonds and vip for verifying
+    // there phone, not the email." The installed door drops the email gate in
+    // 20261208223000, pinned by tests/kings-club-phone-offer-on-the-second-login.law.test.ts.
+    const retired = readdirSync(DIR).find((f) =>
+      f.endsWith('_the_signup_bonus_is_earned_by_the_phone_not_the_email.sql')
+    );
+    expect(retired).toBeTruthy();
   });
 
   it('pays exactly 25 chips from the union promo wallet through the sanctioned door', () => {
@@ -80,12 +88,18 @@ describe('every new player who signs up under KingFish gets 25 chips from the un
     expect(door).toMatch(/fn_promo_disburse\(\s*'union', v_union, 'player', p_user_id, v_amount,/);
     // never a hand-written wallet row
     expect(door).not.toMatch(/UPDATE\s+(public\.)?(union_wallets|club_members|clubs)\b/i);
-    expect(door).not.toMatch(/INSERT INTO\s+(public\.)?(chip_ledger|chip_transactions|union_wallet_transactions)\b/i);
+    expect(door).not.toMatch(
+      /INSERT INTO\s+(public\.)?(chip_ledger|chip_transactions|union_wallet_transactions)\b/i
+    );
   });
 
   it('pays once for life under the one signup chip guard and the identity claim', () => {
-    const guard = door.search(/sp_signup_welcome_back_awards a\s+WHERE a\.user_id = p_user_id AND a\.status = 'awarded'/);
-    const claim = door.indexOf('v_identity := public.fn_ca_signup_promo_claim_identity(p_user_id, v_op);');
+    const guard = door.search(
+      /sp_signup_welcome_back_awards a\s+WHERE a\.user_id = p_user_id AND a\.status = 'awarded'/
+    );
+    const claim = door.indexOf(
+      'v_identity := public.fn_ca_signup_promo_claim_identity(p_user_id, v_op);'
+    );
     const pay = door.indexOf('v_payment := public.fn_promo_disburse(');
     const receipt = door.lastIndexOf('INSERT INTO public.sp_signup_welcome_back_awards AS a');
     expect(guard).toBeGreaterThan(-1);
@@ -107,9 +121,15 @@ describe('every new player who signs up under KingFish gets 25 chips from the un
 
   it('can never undo a phone verification or a join, and hands the caller its own claims back', () => {
     expect(event).toMatch(/EXCEPTION WHEN OTHERS THEN[\s\S]{0,200}RAISE WARNING/);
-    expect(event).toContain("PERFORM set_config('request.jwt.claims', COALESCE(v_claims, ''), true);");
-    expect(event).toContain("PERFORM set_config('request.jwt.claim.role', COALESCE(v_role, ''), true);");
-    expect(event).toContain("PERFORM set_config('request.jwt.claim.sub', COALESCE(v_sub, ''), true);");
+    expect(event).toContain(
+      "PERFORM set_config('request.jwt.claims', COALESCE(v_claims, ''), true);"
+    );
+    expect(event).toContain(
+      "PERFORM set_config('request.jwt.claim.role', COALESCE(v_role, ''), true);"
+    );
+    expect(event).toContain(
+      "PERFORM set_config('request.jwt.claim.sub', COALESCE(v_sub, ''), true);"
+    );
   });
 
   it('nothing scheduled pays or repairs the bonus', () => {

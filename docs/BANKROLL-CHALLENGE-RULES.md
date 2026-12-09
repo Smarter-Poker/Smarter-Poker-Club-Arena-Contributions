@@ -8,7 +8,7 @@ page prints the same lists from `src/config/bankrollChallengeRules.ts`.
 
 ## Hard Law: Signup Bonus
 
-Through January 1, 2027, eligible new players under any agent or without an agent receive 25 free chips from the Midway Union promo wallet after phone verification and Midway Union club membership are complete. After that, eligible new players must also sign up under KingFish and verify their email.
+Through January 1, 2027, eligible new players under any agent or without an agent receive 25 free chips from the Midway Union promo wallet after phone verification and Midway Union club membership are complete. After that, eligible new players must also sign up under KingFish. Verifying the phone earns the chips; the email is not a condition (Dan, 2026-12-08).
 
 Dan, 2026-12-02 23:30 America/Chicago: "for the next 30 days, EVERY SINGLE
 PERSON who signs up for the club arena, gets the 25 promo chip bonus, no mater
@@ -20,8 +20,8 @@ and given to all players who verify there phone number." The KingFish law (Dan,
    December 2, 2026 until 23:30 Chicago on January 1, 2027 qualify under any
    agent, or none, once the phone number is verified and club membership is active.
 2. **After That, KingFish Signups.** Eligible new accounts created under KingFish since 18:55
-   Chicago on December 2, 2026 qualify once both the phone number and the email
-   are verified and club membership is active.
+   Chicago on December 2, 2026 qualify once the phone number is verified and club
+   membership is active. The email is not a condition (Dan, 2026-12-08).
 3. **Paid From The Union.** Exactly 25 chips from the Midway Union promo wallet,
    into the Midway Union club the player belongs to (the club of the invite they
    joined, else their latest active union club). A player with an invite still
@@ -49,7 +49,7 @@ for a player in the window. Nothing scheduled pays it.
 
 ## Hard Law: 25 To 1K Bankroll Challenge
 
-1. **Sign Up And Verify.** Eligible new players can start with 25 free chips. Verify your phone and complete your Midway Union club membership. After January 1, 2027, you must also sign up under KingFish and verify your email.
+1. **Sign Up And Verify.** Eligible new players can start with 25 free chips. Verify your phone and complete your Midway Union club membership. After January 1, 2027, you must also sign up under KingFish.
 2. **Starts From Your 25 Alone.** Your challenge starts from your 25 free chips only. If chips were added to your account before or after you receive them, from anyone, the challenge does not apply.
 3. **25 Free Chips, Added Automatically.** Your 25 free chips are added to your club wallet the moment you qualify, and your challenge starts there.
 4. **Turn 25 Into 1,000.** Reach 1,000 chips in that club wallet within 45 days to receive a 2,500 chip bonus, paid once.

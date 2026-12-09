@@ -60,7 +60,6 @@ const UNPAID_DOOR_ANSWERS = new Set([
   'waiting_for_club_join',
   'not_a_member_yet',
   'phone_not_verified',
-  'email_not_verified',
   'signup_promo_device_required',
   'signup_promo_phone_required',
   'signup_promo_identity_used',

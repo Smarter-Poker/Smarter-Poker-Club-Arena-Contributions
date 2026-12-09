@@ -17,7 +17,7 @@ export const BANKROLL_CHALLENGE = {
 export const BANKROLL_CHALLENGE_RULES: readonly { title: string; line: string }[] = [
   {
     title: 'Sign Up And Verify',
-    line: 'Eligible New Players Can Start With 25 Free Chips. Verify Your Phone And Complete Your Midway Union Club Membership. After January 1, 2027, You Must Also Sign Up Under KingFish And Verify Your Email.',
+    line: 'Eligible New Players Can Start With 25 Free Chips. Verify Your Phone And Complete Your Midway Union Club Membership. After January 1, 2027, You Must Also Sign Up Under KingFish.',
   },
   {
     title: '25 Free Chips, Added Automatically',
@@ -70,8 +70,9 @@ export const BANKROLL_CHALLENGE_RULES: readonly { title: string; line: string }[
  * 18:55 and 18:56). In words: through January 1, 2027, eligible new players
  * who verify their phone and complete club membership receive 25 free chips
  * automatically, paid from the Midway Union promo wallet, under any agent.
- * After that, players who sign up under KingFish and verify their phone and
- * email get 25 free chips.
+ * After that, players who sign up under KingFish and verify their phone get
+ * 25 free chips. The email is not a condition (Dan, 2026-12-08: "they get the
+ * chips and diamonds and vip for verifying there phone, not the email").
  */
 export const KINGFISH_SIGNUP_BONUS_RULES: readonly { title: string; line: string }[] = [
   {
@@ -80,7 +81,7 @@ export const KINGFISH_SIGNUP_BONUS_RULES: readonly { title: string; line: string
   },
   {
     title: 'After That, KingFish Signups',
-    line: 'After That, Eligible New Players Must Sign Up Under KingFish, Verify Their Phone And Email, And Complete Their Midway Union Club Membership To Receive 25 Free Chips.',
+    line: 'After That, Eligible New Players Must Sign Up Under KingFish, Verify Their Phone, And Complete Their Midway Union Club Membership To Receive 25 Free Chips.',
   },
   {
     title: 'Paid From The Union',
@@ -101,7 +102,6 @@ export const KINGFISH_SIGNUP_BONUS_STATE: Record<string, string> = {
   paid: 'Paid',
   paid_by_signup_campaign: 'Paid By Signup Campaign',
   phone_not_verified: 'Phone Not Verified',
-  email_not_verified: 'Email Not Verified',
   waiting_for_club_join: 'Waiting For Club Join',
   not_a_member_yet: 'Not In A Union Club Yet',
   ineligible_account: 'Ineligible Account',
@@ -159,7 +159,6 @@ export const SIGNUP_BONUS_REVIEW_ANSWER: Record<string, string> = {
   waiting_for_club_join: 'Approved. The 25 Chips Pay When The Club Join Completes.',
   not_a_member_yet: 'Approved. The 25 Chips Pay When The Player Joins A Union Club.',
   phone_not_verified: 'Approved. The 25 Chips Pay When The Phone Number Is Verified.',
-  email_not_verified: 'Approved. The 25 Chips Pay When The Email Is Verified.',
   signup_promo_device_required: 'Approved. The 25 Chips Pay When The Player Opens Club Arena.',
   signup_promo_phone_required: 'Approved. The 25 Chips Pay When The Phone Number Is Verified.',
   signup_promo_identity_used:

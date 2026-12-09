@@ -1,0 +1,37 @@
+name: Kings Club phone offer proof
+# The Kings Club phone verification offer (owner, 2026-12-08) is SQL on the
+# auth sign-in stamp. scripts/ci/test-kings-phone-offer.sh proves it by
+# execution on a throwaway PostgreSQL 17: login counting, the second-login
+# decision, every refusal, the KingFish message and push, replay and a fault
+# that must never block a sign-in. This runs it on every pull request that
+# touches the rule, its fixtures, or the signup-bonus law it mirrors.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/ci/test-kings-phone-offer.sh'
+      - 'tests/fixtures/kings-phone-offer/**'
+      - 'supabase/migrations/*_kings_club_phone_offer_on_the_second_login.sql'
+      - 'supabase/migrations/*signup_bonus*.sql'
+      - '.github/actions/install-postgres-17/**'
+      - '.github/workflows/kings-phone-offer-proof.yml'
+concurrency:
+  group: kings-phone-offer-proof-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install PostgreSQL 17 from the signed PGDG source only
+        uses: ./.github/actions/install-postgres-17
+      - name: Prove the Kings Club phone offer by execution
+        run: |
+          set -euo pipefail
+          export PG_BIN=/usr/lib/postgresql/17/bin
+          mkdir -p artifacts/kings-phone-offer
+          bash scripts/ci/test-kings-phone-offer.sh | tee artifacts/kings-phone-offer/proof.log
+          grep -q '^KINGS_PHONE_OFFER PASS:' artifacts/kings-phone-offer/proof.log
