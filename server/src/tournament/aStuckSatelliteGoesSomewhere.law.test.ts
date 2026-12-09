@@ -16,10 +16,7 @@ const receiptRpc = readFileSync('src/tournament/satelliteSettlementRpc.ts', 'utf
 
 describe('a COMPLETING satellite never loses its immutable finish owner', () => {
   it('recognizes every durable satellite discriminator', () => {
-    const classifier = sliceMethod(recoverySource, 'function satellite(');
-    expect(classifier).toMatch(/variant[\s\S]*?satellite/);
-    expect(classifier).toMatch(/tournament_type[\s\S]*?SATELLITE/);
-    expect(classifier).toContain('satellite_target_id');
+    expect(recovery).toContain('isSatelliteEvent(tournament)');
   });
 
   it('leaves an undecided live field unchanged', () => {

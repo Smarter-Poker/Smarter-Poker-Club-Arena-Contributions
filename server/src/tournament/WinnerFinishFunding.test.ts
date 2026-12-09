@@ -125,9 +125,7 @@ describe('live finish accepts only a verified immutable receipt', () => {
     const identityWindow = finish.slice(identity, satellite);
     const satelliteWindow = finish.slice(satellite, cash);
 
-    expect(identityWindow).toContain("variant ?? '').toLowerCase() === 'satellite'");
-    expect(identityWindow).toContain("tournament_type ?? '').toUpperCase() === 'SATELLITE'");
-    expect(identityWindow).toContain('satellite_target_id || tournament.satellite_target');
+    expect(identityWindow).toContain('isSatelliteEvent(tournament)');
     expect(satelliteWindow).toContain('processSatelliteAwards(tournament, winnerId)');
     expect(satelliteWindow).not.toContain('requestTournamentTerminalReceipt(');
     expect(cash).toBeGreaterThan(satellite);

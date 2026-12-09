@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from '../../../server/src/tournament/isSatelliteEvent';
 import { payoutSharePercent } from '../../utils/tournamentPrizeFunding';
 import { formatWaitlistTableSpawnCallout } from '../../lib/waitlistUx';
 /**
@@ -882,10 +883,7 @@ export default function GameLobbyPanel(props: GameLobbyPanelProps) {
     () => resolvePayoutStructure(tournament) ?? [],
     [tournament]
   );
-  const panelIsSatellite =
-    String(tournament?.variant ?? '').toLowerCase() === 'satellite' ||
-    String(tournament?.tournament_type ?? '').toUpperCase() === 'SATELLITE' ||
-    Boolean(tournament?.satellite_target_id || tournament?.satellite_target);
+  const panelIsSatellite = isSatelliteEvent(tournament);
   const satelliteDestination = useSatelliteDestination(
     tournament?.satellite_target_id || tournament?.satellite_target
   );

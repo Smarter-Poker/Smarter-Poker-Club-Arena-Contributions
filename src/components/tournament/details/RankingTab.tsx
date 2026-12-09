@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from '../../../../server/src/tournament/isSatelliteEvent';
 import { tournamentTableLabel } from '../../../utils/tournamentTableLabel';
 import { formatPrizeAtUnit } from '../../../utils/format';
 import { displayTotalPool } from '../../../utils/tournamentPrizeFunding';
@@ -510,10 +511,7 @@ function RankingTabForTournament({
   const awardEvidence = useSatelliteAwards(tournament, entries, providedAwards, currentUserId);
   /* The viewer's private notes: one shared feed, asked once per row. */
   const noteColorFor = useNoteMarkerLookup();
-  const isSatellite =
-    Boolean(tournament.satellite_target_id || tournament.satellite_target) ||
-    String(tournament.variant).toLowerCase() === 'satellite' ||
-    String(tournament.tournament_type).toUpperCase() === 'SATELLITE';
+  const isSatellite = isSatelliteEvent(tournament);
   const toast = useToast();
   const isMounted = useIsMounted();
   /** Distinguishes this mount's realtime channel; see the subscription effect. */

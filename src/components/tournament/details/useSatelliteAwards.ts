@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from '../../../../server/src/tournament/isSatelliteEvent';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../../lib/supabase';
 import { reportError } from '../../../utils/errorReporter';
@@ -34,9 +35,7 @@ export function useSatelliteAwards(
   const target = tournament?.satellite_target_id ?? tournament?.satellite_target;
   const enabled =
     String(tournament?.status).toUpperCase() === 'COMPLETED' &&
-    (String(tournament?.variant).toLowerCase() === 'satellite' ||
-      String(tournament?.tournament_type).toUpperCase() === 'SATELLITE' ||
-      Boolean(target)) &&
+    isSatelliteEvent(tournament) &&
     entries.some((e) => Number(e.prize) > 0);
   const [owned, setOwned] = useState<{
     id: string | null;

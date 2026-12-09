@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from './isSatelliteEvent.js';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import ts from 'typescript';
@@ -16,6 +17,7 @@ const compiled = ts.transpileModule(`async function stage() {${stageNode.getText
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText;
 const stageFactory = new Function(
+  'isSatelliteEvent',
   'supabase',
   'parsePayoutStructure',
   'deepestCanonicalPaidPlace',
@@ -33,6 +35,7 @@ function fixture(active: boolean, count: number, row: Record<string, unknown>) {
     then: (resolve: any) => Promise.resolve({ count, error: null }).then(resolve),
   };
   const stage = stageFactory(
+    isSatelliteEvent,
     { from: () => query, rpc: async () => ({ data: null, error: null }) },
     parsePayoutStructure,
     (payouts: any[]) => Math.max(0, ...payouts.map((p) => p.place)),

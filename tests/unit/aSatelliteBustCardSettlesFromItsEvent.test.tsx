@@ -11,6 +11,7 @@ const io = vi.hoisted(() => ({
   event: null as Record<string, unknown> | null,
   entry: null as Record<string, unknown> | null,
   plan: null as unknown,
+  payout: null as Record<string, unknown> | null,
   listeners: [] as Array<() => void>,
   report: vi.fn(),
 }));
@@ -27,14 +28,26 @@ vi.mock('../../src/services/tournamentStandingsUpdates', () => ({
 vi.mock('../../src/lib/supabase', () => ({
   supabase: {
     from: (table: string) => {
+      const filters: Record<string, unknown> = {};
       const b: any = {
         select: () => b,
-        eq: () => b,
+        eq: (column: string, value: unknown) => {
+          filters[column] = value;
+          return b;
+        },
         abortSignal: () => b,
         maybeSingle: () =>
           Promise.resolve({
             data:
-              table === 'tournaments' ? io.event : table === 'tournament_players' ? io.entry : null,
+              table === 'tournaments'
+                ? io.event
+                : table === 'tournament_players'
+                  ? io.entry
+                  : table === 'tournament_payouts' &&
+                      io.payout &&
+                      Object.entries(filters).every(([key, value]) => io.payout?.[key] === value)
+                    ? io.payout
+                    : null,
             error: null,
           }),
       };
@@ -103,6 +116,7 @@ beforeEach(() => {
   io.listeners = [];
   io.report.mockReset();
   io.plan = PLAN;
+  io.payout = null;
 });
 afterEach(() => {
   cleanup();
@@ -153,4 +167,57 @@ it('never reads or listens for a card that is not a satellite', async () => {
   await flush();
   expect(screen.getByTestId('rank')).toHaveTextContent('7:0');
   expect(io.listeners).toHaveLength(0);
+});
+
+const PAID = {
+  id: 'recorded-payout',
+  tournament_id: '414b178c',
+  user_id: 'hero',
+  source: 'satellite_remainder',
+  position: 20,
+  amount: 2,
+  idempotency_key: 'tourney:414b178c:satellite_remainder:place:20',
+};
+
+it('shows the exact paid left over while the satellite is still running', async () => {
+  io.event = { ...SATELLITE, status: 'RUNNING' };
+  io.entry = { position: 20, prize: '2.00' };
+  io.payout = PAID;
+  mount();
+  await act(async () => publish(19));
+  await flush();
+  await waitFor(() => expect(screen.getByTestId('rank')).toHaveTextContent('20:2'));
+  expect(io.listeners).toHaveLength(0);
+});
+
+it('waits for a missing completed prize and then accepts a recorded zero', async () => {
+  io.event = { ...SATELLITE, status: 'COMPLETED' };
+  io.entry = { position: 21, prize: null };
+  mount();
+  await act(async () => publish(21));
+  await flush();
+  await waitFor(() => expect(screen.getByTestId('rank')).toHaveTextContent('pending'));
+  io.entry = { position: 21, prize: 0 };
+  await act(async () => io.listeners[0]());
+  await flush();
+  await waitFor(() => expect(screen.getByTestId('rank')).toHaveTextContent('21:0'));
+});
+
+it.each([
+  ['a different tournament', { tournament_id: 'other-event' }],
+  ['a different payee', { user_id: 'other-player' }],
+  ['a different place', { position: 19 }],
+  ['a different amount', { amount: 2.01 }],
+  ['a seat instead of cash', { source: 'satellite_seat' }],
+  ['a different receipt key', { idempotency_key: 'wrong-key' }],
+  ['an unpaid Diamond left over', null],
+])('keeps the card pending with %s', async (_description, difference) => {
+  io.event = { ...SATELLITE, status: 'RUNNING' };
+  io.entry = { position: 20, prize: '2.00' };
+  io.payout = difference ? { ...PAID, ...difference } : null;
+  mount();
+  await act(async () => publish(20));
+  await flush();
+  await waitFor(() => expect(screen.getByTestId('rank')).toHaveTextContent('pending'));
+  expect(io.listeners).toHaveLength(1);
 });

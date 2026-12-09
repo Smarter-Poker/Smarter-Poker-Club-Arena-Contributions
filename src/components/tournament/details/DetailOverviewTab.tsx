@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from '../../../../server/src/tournament/isSatelliteEvent';
 import { useTournamentClockResume } from './useTournamentClockResume';
 import { DIAMOND_UNIT_CENTS } from '../../../../server/src/tournament/tournamentUnit';
 import { tournamentEntryTerms } from './entryTerms';
@@ -245,10 +246,7 @@ export default function DetailOverviewTab({
   const waitingForClock = useTournamentClockResume(tournament, isRunning, eventPaused);
   const clockPaused = eventPaused || waitingForClock;
 
-  const isSatellite =
-    String(tournament?.variant ?? '').toLowerCase() === 'satellite' ||
-    String(tournament?.tournament_type ?? '').toUpperCase() === 'SATELLITE' ||
-    Boolean(tournament?.satellite_target_id || tournament?.satellite_target);
+  const isSatellite = isSatelliteEvent(tournament);
 
   const awardEvidence = useSatelliteAwards(tournament, entries, providedAwards, currentUserId);
   /* The seats the satellite pays (frozen) or the current pool would pay

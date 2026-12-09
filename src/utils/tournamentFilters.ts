@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from '../../server/src/tournament/isSatelliteEvent';
 import {
   tournamentEntryWindow,
   tournamentEntryWindowOpen,
@@ -260,11 +261,8 @@ export function isSatelliteTournament(
   row: TournamentTraitRow,
   fallbackName?: string | null
 ): TraitAnswer {
-  if (String(row.variant ?? '').toLowerCase() === 'satellite') return true;
-  if (String(row.tournament_type ?? '').toUpperCase() === 'SATELLITE') return true;
-  if (row.satellite_target_id || row.satellite_target) return true;
+  if (isSatelliteEvent(row)) return true;
   const format = readTournamentFormat(row);
-  if (format === 'seat-first-satellite-v1') return true;
   if (format === 'sng-v1' || format === 'spin-v1') return false;
   if (SATELLITE_COLUMNS.every((k) => carries(row, k))) return false;
   const name = typeof row.name === 'string' ? row.name : (fallbackName ?? '');

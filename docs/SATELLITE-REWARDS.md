@@ -76,3 +76,35 @@ database function or the shared hook, never a per-screen guess), then for each
 defect record why it broke and add the guard that fails the build if it
 returns (here: the Postgres equality proof that runs on any migration change,
 the install-time probe, and the source pins). No cron, watcher or repair loop.
+
+## Satellite identity and the result at elimination
+
+The bubble is the final ticket. A separate cash remainder can pay the next
+finisher. For example, a 477-chip pool with 25-chip tickets awards 19 seats
+and pays exactly 2 chips to 20th. At 20 remaining, a player still has to
+survive one elimination to win a seat.
+
+The game manager, recovery worker and results screens previously recognized
+different subsets of the persisted satellite markers. A legacy target could
+select the generic cash ladder in one path while the finish path used the
+satellite receipt. These paths now call the same dependency-free
+`isSatelliteEvent` predicate. The discovery filter retains its title fallback
+for incomplete search results. The Horse evaluator can use an advertised seat
+count to request entitlement data for a legacy snapshot. Neither fallback
+decides which transaction pays a player.
+
+For a running satellite, the result card shows a cash remainder when the frozen
+plan, the player's standing and their payout receipt agree on the sole cash
+place and amount. The query also matches the receipt's tournament, recipient,
+source and idempotency key. When the receipt is missing, the result stays
+pending. After settlement, an unread prize stays pending and a recorded zero
+displays as zero. This client read cannot credit a wallet.
+
+The identity cases and routing checks run in
+`tests/unit/satelliteEventIdentity.test.ts`. Client and engine tests cover
+restart at the seat line, simultaneous eliminations, cash-deal exclusion and
+completed or still-running result cards. Production verification should match
+the frozen entitlements, payout receipts and target registrations before
+counting awards. Compare actual hand start times with the elimination that
+left only seat winners. In-app records and push device delivery are separate
+observations.

@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from '../../../../server/src/tournament/isSatelliteEvent';
 import rewardChips from '../../lobby/console-art/reward-chips.webp';
 import { payoutSharePercent, pendingHouseShare } from '../../../utils/tournamentPrizeFunding';
 /**
@@ -624,10 +625,7 @@ export default function RewardsTab({
     return Number.isFinite(value) ? Math.round(value * 100) / 100 : null;
   }, [t.payout_depth_percent, t.payout_percent, t.tournament_type, t.variant]);
 
-  const isSatellite =
-    String(t.variant ?? '').toLowerCase() === 'satellite' ||
-    String(t.tournament_type ?? '').toUpperCase() === 'SATELLITE' ||
-    Boolean(t.satellite_target_id || t.satellite_target);
+  const isSatellite = isSatelliteEvent(t);
 
   const awardEvidence = useSatelliteAwards(tournament, entries, providedAwards, currentUserId);
   const awardTypesReady = awardEvidence.ready;

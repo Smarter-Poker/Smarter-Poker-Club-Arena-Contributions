@@ -744,16 +744,8 @@ describe('a tournament pays every place or none', () => {
     expect(exclusion).toBeGreaterThan(-1);
     expect(GUARD).toMatch(/p\.source = 'final_table_deal'/);
     expect(exclusion).toBeLessThan(batchGate);
-    expect(ELIMINATE).toMatch(
-      /String\(\(tournament as any\)\?\.variant \?\? ''\)\.toLowerCase\(\) === 'satellite'/
-    );
-    expect(FINISH).toMatch(
-      /String\(tournament\.variant \?\? ''\)\.toLowerCase\(\) === 'satellite'/
-    );
-    for (const source of [ELIMINATE, FINISH]) {
-      expect(source).toMatch(/tournament_type[\s\S]*?SATELLITE/);
-      expect(source).toMatch(/satellite_target_id/);
-    }
+    expect(ELIMINATE).toContain('isSatelliteEvent(tournament)');
+    expect(FINISH).toContain('isSatelliteEvent(tournament)');
   });
 
   it('browser roles cannot enter or bypass the settlement door', () => {

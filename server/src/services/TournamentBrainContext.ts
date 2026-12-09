@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from '../tournament/isSatelliteEvent.js';
 import { projectTournamentAdmission } from '../tournament/tournamentAdmission.js';
 import {
   captureHorseTournamentPayoutTerms,
@@ -676,7 +677,6 @@ export function deriveContext(
   // `variant` made every otherwise-complete production snapshot fail the
   // worker's canonical ruleset check (for example freezeout !== nlh).
   const gameVariant = (row.game_type || '').toLowerCase();
-  const tournamentVariant = (row.variant || '').toLowerCase();
   const recordedFormat = readPersistedTournamentFormatContract(row);
   const format: TournamentFormat =
     recordedFormat === 'spin-v1'
@@ -715,10 +715,7 @@ export function deriveContext(
   // remainder goes to the single next finisher and is carried as one small
   // extra place so the model does not pretend the bubble pays nothing at all.
   const configuredSeats = Math.max(0, Math.floor(Number(row.satellite_seats) || 0));
-  const hasTarget = !!(row.satellite_target_id || row.satellite_target);
-  const isSatellite =
-    format !== 'spin' &&
-    (configuredSeats > 0 || hasTarget || tournamentVariant === 'satellite' || type === 'SATELLITE');
+  const isSatellite = format !== 'spin' && tournamentNeedsSatelliteEntitlements(row);
   let satelliteSeats = 0;
   /*
    * THE HORSES' SATELLITE BUBBLE IS THE LAST SEAT (Dan 2026-12-08).
@@ -1670,11 +1667,9 @@ function tournamentNeedsChestInventory(row: TournamentRowLite): boolean {
 }
 
 function tournamentNeedsSatelliteEntitlements(row: TournamentRowLite): boolean {
-  const type = String(row.tournament_type ?? '').toUpperCase();
-  const variant = String(row.variant ?? '').toLowerCase();
-  const configuredSeats = Math.max(0, Math.floor(Number(row.satellite_seats) || 0));
-  const hasTarget = !!(row.satellite_target_id || row.satellite_target);
-  return configuredSeats > 0 || hasTarget || variant === 'satellite' || type === 'SATELLITE';
+  // A legacy Horse snapshot can carry only the advertised seat count. This
+  // fallback requests entitlements for strategy and never routes a payment.
+  return isSatelliteEvent(row) || Math.floor(Number(row.satellite_seats)) > 0;
 }
 
 /** Complete, counted keyset reads share the owning refresh deadline and generation. */

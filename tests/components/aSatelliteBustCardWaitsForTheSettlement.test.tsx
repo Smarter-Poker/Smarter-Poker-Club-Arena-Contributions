@@ -141,6 +141,14 @@ describe('readSatelliteBustResult', () => {
     });
   });
 
+  it('keeps a completed entry with an unread prize pending', async () => {
+    h.event = { ...SATELLITE, status: 'COMPLETED' };
+    h.entry = { position: 20, prize: null };
+    await expect(readSatelliteBustResult('t', 'u', signal)).resolves.toEqual({
+      state: 'awaiting_result',
+    });
+  });
+
   it('leaves every other event alone', async () => {
     h.event = { status: 'RUNNING', variant: 'freezeout', tournament_type: 'MTT' };
     await expect(readSatelliteBustResult('t', 'u', signal)).resolves.toEqual({

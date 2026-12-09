@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from '../../../server/src/tournament/isSatelliteEvent';
 import {
   useSatelliteAwards,
   satelliteAwardLabel,
@@ -675,10 +676,7 @@ export default function TournamentResultsPage() {
    * that goes beside it.
    */
   const satelliteAwards = useSatelliteAwards(selectedTournament, results, undefined, user?.id);
-  const selectedIsSatellite =
-    Boolean(selectedTournament?.satellite_target_id || selectedTournament?.satellite_target) ||
-    String(selectedTournament?.variant).toLowerCase() === 'satellite' ||
-    String(selectedTournament?.tournament_type).toUpperCase() === 'SATELLITE';
+  const selectedIsSatellite = isSatelliteEvent(selectedTournament);
   const selectedUnitCents = tournamentRowUnitCents(selectedTournament);
   const selectedUnitSuffix = moneySuffixAtUnit(selectedUnitCents);
 

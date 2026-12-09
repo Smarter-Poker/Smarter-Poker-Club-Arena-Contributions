@@ -274,6 +274,7 @@ describe('every satellite screen reads the plan through the same hook and wordin
         '../../../services/tournamentStandingsUpdates',
         '../../../utils/format',
         '../../../../server/src/tournament/tournamentUnit',
+        '../../../../server/src/tournament/isSatelliteEvent',
       ].sort()
     );
   });

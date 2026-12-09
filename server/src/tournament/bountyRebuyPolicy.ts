@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from './isSatelliteEvent.js';
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
  *  A BOUNTY TOURNAMENT IS NEVER A FREEZEOUT (Dan 2026-10-21, BINDING)
@@ -34,8 +35,7 @@ export function isBountyMttRow(row: Record<string, unknown>): boolean {
   const bounty = row.is_bounty === true || row.is_pko === true || row.is_mystery_bounty === true;
   if (!bounty) return false;
   if (String(row.tournament_type ?? 'MTT').toUpperCase() !== 'MTT') return false;
-  if (String(row.variant ?? '').toLowerCase() === 'satellite') return false;
-  if (row.satellite_target_id != null && row.satellite_target_id !== '') return false;
+  if (isSatelliteEvent(row)) return false;
   const total = num(row.buy_in_amount) + num(row.buy_in_fee);
   return total > 0;
 }

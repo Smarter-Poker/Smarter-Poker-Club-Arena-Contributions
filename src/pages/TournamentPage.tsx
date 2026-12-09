@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from '../../server/src/tournament/isSatelliteEvent';
 import { isRetiredTournament } from '../lib/retiredTournamentVisibility';
 import { payoutSharePercent } from '../utils/tournamentPrizeFunding';
 import { runWithRequestDeadline } from '../utils/requestDeadline';
@@ -1380,10 +1381,7 @@ export default function TournamentPage() {
     () => resolvePayoutStructure(selectedTournament) ?? [],
     [selectedTournament]
   );
-  const selectedIsSatellite =
-    String(selectedTournament?.variant ?? '').toLowerCase() === 'satellite' ||
-    String(selectedTournament?.tournament_type ?? '').toUpperCase() === 'SATELLITE' ||
-    Boolean(selectedTournament?.satellite_target_id || selectedTournament?.satellite_target);
+  const selectedIsSatellite = isSatelliteEvent(selectedTournament);
   const selectedBubbleNeedsDurableField =
     !selectedIsSatellite &&
     selectedTournament?.bubble_protection === true &&

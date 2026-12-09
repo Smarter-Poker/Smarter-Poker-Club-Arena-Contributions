@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from '../../../../server/src/tournament/isSatelliteEvent';
 import { useEffect, useState } from 'react';
 import { supabase } from '../../../lib/supabase';
 import { reportError } from '../../../utils/errorReporter';
@@ -186,6 +187,7 @@ export function useSatelliteAwardPlan(
 
 /** The tournament row fields the plan's phase is read from. */
 export interface SatellitePlanSubject {
+  format_contract?: string | null;
   id?: string | null;
   status?: string | null;
   prize_pool_finalized?: boolean | null;
@@ -195,14 +197,7 @@ export interface SatellitePlanSubject {
   satellite_target?: string | null;
 }
 
-export function isSatelliteSubject(t: SatellitePlanSubject | null | undefined): boolean {
-  return (
-    !!t &&
-    (String(t.variant ?? '').toLowerCase() === 'satellite' ||
-      String(t.tournament_type ?? '').toUpperCase() === 'SATELLITE' ||
-      Boolean(t.satellite_target_id || t.satellite_target))
-  );
-}
+export { isSatelliteEvent as isSatelliteSubject };
 
 /**
  * The same plan for a screen that holds only the tournament row (lobby panel,
@@ -217,7 +212,7 @@ export function useSatellitePlanFor(
   const finalized = t?.prize_pool_finalized === true;
   const complete = status === 'COMPLETED';
   const enabled =
-    isSatelliteSubject(t) &&
+    isSatelliteEvent(t) &&
     status !== 'CANCELLED' &&
     (status === 'RUNNING' || finalized || complete);
   return useSatelliteAwardPlan(t?.id, enabled, !finalized && !complete);

@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from '../../server/src/tournament/isSatelliteEvent';
 import { supabase } from '../lib/supabase';
 import { runWithRequestDeadline } from '../utils/requestDeadline';
 import { parseSatelliteAwardPlan } from '../components/tournament/details/useSatelliteAwardPlan';
@@ -7,7 +8,7 @@ import { parseSatelliteAwardPlan } from '../components/tournament/details/useSat
 export const SATELLITE_RERANK_MARGIN = 1;
 
 /**
- * A SATELLITE BUST IS SETTLED BY THE SATELLITE, NOT AT THE BUST (Dan 2026-12-08).
+ * The satellite result card follows committed awards.
  *
  * Satellite 414b178c: KingFish busted with 20 left and his card read "19th,
  * Total Payout 0". The bust commit's place is provisional; the satellite
@@ -15,12 +16,13 @@ export const SATELLITE_RERANK_MARGIN = 1;
  * bust again and paid the 2-chip left over, recording "20th, 2". The card had
  * taken the provisional figures as the result and never looked again.
  *
- * This answers one question for the card: is this tournament a satellite that
- * has not settled yet ('open'), has it settled (the recorded place and prize),
- * or is it not a satellite at all. Reads only; the settlement is the authority.
+ * A chip satellite can now pay a cash-only left over in the bust transaction.
+ * That player's exact payout receipt makes their result final early. Everyone
+ * else near the seats waits for the tournament's settlement.
  */
 export type SatelliteBustResult =
   | { state: 'not_satellite' }
+  | { state: 'awaiting_result' }
   /** Not settled yet. `awardDepth` is the deepest place the frozen plan pays
    *  (seats plus a left-over place); null before the plan exists. */
   | { state: 'open'; awardDepth: number | null; recordedPlace: number | null }
@@ -34,14 +36,7 @@ interface EventRow {
   satellite_target?: string | null;
 }
 
-export function isSatelliteEvent(row: EventRow | null | undefined): boolean {
-  return (
-    !!row &&
-    (String(row.variant ?? '').toLowerCase() === 'satellite' ||
-      String(row.tournament_type ?? '').toUpperCase() === 'SATELLITE' ||
-      Boolean(row.satellite_target_id || row.satellite_target))
-  );
-}
+export { isSatelliteEvent };
 
 export async function readSatelliteBustResult(
   tournamentId: string,
@@ -52,7 +47,7 @@ export async function readSatelliteBustResult(
     (s) =>
       supabase
         .from('tournaments')
-        .select('status, variant, tournament_type, satellite_target_id, satellite_target')
+        .select('status, format_contract, variant, tournament_type, satellite_target_id, satellite_target')
         .eq('id', tournamentId)
         .abortSignal(s)
         .maybeSingle(),
@@ -78,7 +73,8 @@ export async function readSatelliteBustResult(
   if (entryError) throw entryError;
   const rawPlace = Number((entry as { position?: unknown } | null)?.position);
   const place = Number.isSafeInteger(rawPlace) && rawPlace >= 1 ? rawPlace : null;
-  const prize = Number((entry as { prize?: unknown } | null)?.prize);
+  const rawPrize = (entry as { prize?: unknown } | null)?.prize;
+  const prize = rawPrize == null ? NaN : Number(rawPrize);
   if (status !== 'COMPLETED') {
     const { data: rawPlan, error: planError } = await runWithRequestDeadline(
       (s) =>
@@ -89,6 +85,34 @@ export async function readSatelliteBustResult(
     );
     if (planError) throw planError;
     const plan = parseSatelliteAwardPlan(rawPlan);
+    // The chip bust writer commits this receipt and the standings together.
+    // A standing alone can still be provisional, including for Diamond events.
+    if (
+      plan &&
+      place !== null &&
+      place === plan.seats + 1 &&
+      place === plan.remainderPosition &&
+      prize > 0 &&
+      prize === plan.remainderValue
+    ) {
+      const { data: receipt, error } = await runWithRequestDeadline(
+        (s) =>
+          supabase
+            .from('tournament_payouts')
+            .select('id')
+            .eq('tournament_id', tournamentId)
+            .eq('user_id', userId)
+            .eq('source', 'satellite_remainder')
+            .eq('position', place)
+            .eq('amount', prize)
+            .eq('idempotency_key', `tourney:${tournamentId}:satellite_remainder:place:${place}`)
+            .abortSignal(s)
+            .maybeSingle(),
+        { signal }
+      );
+      if (error) throw error;
+      if (receipt?.id) return { state: 'settled', place, prize };
+    }
     const awardDepth = plan
       ? plan.seats +
         (plan.remainderPosition !== null && plan.remainderPosition > plan.seats ? 1 : 0)
@@ -98,6 +122,6 @@ export async function readSatelliteBustResult(
   // A completed satellite with no recorded place for this player is not yet
   // readable as a result; the card stays Pending rather than guess.
   if (place === null || !Number.isFinite(prize) || prize < 0)
-    return { state: 'open', awardDepth: null, recordedPlace: null };
+    return { state: 'awaiting_result' };
   return { state: 'settled', place, prize };
 }
