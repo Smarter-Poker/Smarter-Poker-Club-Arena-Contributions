@@ -19,6 +19,7 @@ on:
       - supabase/migrations/20261111133716_reliability_escalation_drill_and_class_tuning.sql
       - supabase/migrations/20261111222330_reliability_hold_down_and_found_producers.sql
       - supabase/migrations/20261116153859_engine_alert_episodes_resolve_through_their_original_identit.sql
+      - supabase/migrations/20261209070941_recovered_incidents_need_verified_closure.sql
       - scripts/ci/test-reliability-controller-stage-b.py
       - scripts/ci/qualify-alert-review-outcomes.py
       - scripts/ci/qualify-reliability-incident-claims.py

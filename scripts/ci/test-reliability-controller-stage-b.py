@@ -1324,6 +1324,45 @@ def main():
         claims=importlib.util.module_from_spec(claims_spec);claims_spec.loader.exec_module(claims)
         claims.qualify(ROOT,sql,psql,ok,[pg_bin('psql'),'-h',str(sock),'-p',port,'-U','postgres','-d','postgres',
                                          '-X','-q','-t','-A','-v','ON_ERROR_STOP=1'])
+        # The production tick, direct transition and fresh firing share the same incident.
+        closure_file = ROOT / 'supabase/migrations/20261209070941_recovered_incidents_need_verified_closure.sql'
+        applied = psql(['-f', str(closure_file)])
+        assert applied.returncode == 0, applied.stderr
+        name = 'RecoveryClosureTest'
+        start = now()
+        am('closure-fired', name, starts=start)
+        tracked = incident(name, 'id')
+        am('closure-resolved', name, 'resolved', starts=start, ends=now())
+        assert incident(name) == 'verifying'
+        tick(now("+ interval '31 minutes'"))
+        assert incident(name, "status || ' ' || escalation_state") == 'recovered none'
+        # Older recovered producers must not fill the 50-row tick batch.
+        sql("""INSERT INTO smarter_private.reliability_incidents
+            (fingerprint,incident_class,title,severity,status,source,alertname,group_key,
+             first_observed_at,last_observed_at,opened_at,status_changed_at)
+            SELECT 'close-budget-'||n,'test','closure test','warning','recovered',
+                   CASE WHEN n=60 THEN 'weekly-payout' ELSE 'local.tours-runtime' END,
+                   'CloseBudget'||n,'close-budget',now()-interval '4 days',now()-interval '3 days',
+                   now()-interval '4 days',now()-interval '3 days'+n*interval '1 minute'
+              FROM generate_series(1,60) AS n""")
+        tick(now("+ interval '25 hours'"))
+        assert incident(name, "status || ' ' || escalation_state") == 'recovered none'
+        assert incident('CloseBudget60') == 'closed' and incident('CloseBudget1') == 'recovered'
+        for detail in ({'kind':'closed'}, {'kind':'reviewed','by':'reviewer'},
+                       {'kind':'reconciled','by':'operator','basis':'Reviewed the symptom'}):
+            refused(f"SELECT smarter_private.reliability_transition('{tracked}','closed','review',$d${json.dumps(detail)}$d$)", 'Explicit verified repair evidence')
+        assert incident(name) == 'recovered'
+        am('closure-refired', name, starts=now())
+        assert incident(name, 'id') == tracked and int(incident(name, 'recurrence_count')) > 0
+        assert incident(name) != 'recovered'
+        receipt = {'kind':'operator_verified_source_fix','closure_basis':'operator_verified_source_fix',
+                   'fixing_pr':'PR 2','installed_revision':'test-build','verification':'Affected operation passed on installed build'}
+        sql(f"SELECT smarter_private.reliability_transition('{tracked}','closed','verified repair',$d${json.dumps(receipt)}$d$)")
+        assert incident(name) == 'closed' and incident(name,'closure_basis') == 'operator_verified_source_fix'
+        assert sql(f"SELECT count(*) FROM smarter_private.reliability_incident_events WHERE incident_id='{tracked}' AND detail->>'installed_revision'='test-build'") == '1'
+        for role in ('anon','authenticated'):
+            refused(f"SET ROLE {role}; SELECT smarter_private.reliability_close_permitted('alertmanager','{{}}')", 'permission denied')
+        ok('producer recoveries stay quiet and linked through recurrence, never starve ordinary closures, and close only with a recorded repair')
         print(f'{len(passed)}/{len(passed)} behaviours proven')
     finally:
         subprocess.run([pg_bin('pg_ctl'), '-D', str(data), '-m', 'immediate', 'stop'], capture_output=True)
