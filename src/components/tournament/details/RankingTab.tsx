@@ -222,6 +222,7 @@ const RankRow = React.memo(function RankRow({
   const className = [
     'tl-row',
     'rk-row',
+    awardLabel ? 'rk-row--satellite-award' : '',
     watchable ? 'tl-row--interactive' : 'rk-row--static',
     isHero ? 'tl-row--hero' : '',
     isDownline ? 'tl-row--downline' : '',
@@ -1259,8 +1260,9 @@ function RankingTabForTournament({
               awardLabel={
                 isSatellite && isFinished && Number(entry.prize) > 0
                   ? satelliteAwardLabel(
-                      awardEvidence.kindFor(entry.user_id, entry.prize),
-                      formatPrizeAtUnit(Number(entry.prize), awardUnitCents),
+                      awardEvidence.awardFor(entry.user_id, entry.prize, entry.position),
+                      Number(entry.prize),
+                      (value) => formatPrizeAtUnit(value, awardUnitCents),
                       moneySuffixAtUnit(awardUnitCents)
                     )
                   : undefined

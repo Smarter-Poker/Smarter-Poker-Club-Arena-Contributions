@@ -22,6 +22,7 @@
  *      dealing and went on showing them after it finished (pinned on the
  *      shell's source, at the foot of this file).
  */
+import { recordedSatelliteAward } from '../../src/components/tournament/details/satelliteAwardEvidence';
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
@@ -301,7 +302,11 @@ describe('every completed satellite result consumer names the actual award', () 
   const delivered = {
     ready: true,
     failed: false,
-    kindFor: (userId: string) => (userId === 'u0' ? ('ticket' as const) : ('cash' as const)),
+    awardFor: (userId: string, value: unknown) => ({
+      kind: userId === 'u0' ? ('ticket' as const) : ('cash' as const),
+      amount: Number(value),
+      remainderAmount: 0,
+    }),
   };
   it('prints tickets and bubble cash in the Details podium', () => {
     const props = { ...finishedSatellite(awarded), satelliteAwards: delivered };
@@ -315,6 +320,37 @@ describe('every completed satellite result consumer names the actual award', () 
     );
     expect(container.textContent).not.toContain('35 Chips');
   });
+  it('matches the last seat and folded remainder to the ranked player and place', () => {
+    const players = Array.from({ length: 33 }, (_, i) =>
+      entry(i, `Player ${i + 1}`, 'winner', 0, i + 1, i === 32 ? 417 : 10)
+    );
+    const player = players[32];
+    const props = finishedSatellite(players);
+    const target = 'target';
+    const seat = {
+      id: 'a',
+      tournament_id: props.tournament.id,
+      user_id: player.user_id,
+      position: 33,
+      source: 'satellite_seat',
+      amount: 10,
+      recorded_by: 'settlement',
+      metadata: { satellite_target_id: target },
+    };
+    const remainder = { ...seat, id: 'b', source: 'satellite_remainder', amount: 407 };
+    const awards = {
+      ...delivered,
+      awardFor: (owner: string, value: unknown, place?: number | null) =>
+        recordedSatelliteAward([seat, remainder], props.tournament.id, target, owner, value, place),
+    };
+    const { container } = render(
+      <MemoryRouter>
+        <RankingTab {...props} satelliteAwards={awards} />
+      </MemoryRouter>
+    );
+    expect(container.textContent).toContain('Registered Seat (10) + Left Over 407');
+  });
+
   it('prints the same award units in Ranking', () => {
     const props = { ...finishedSatellite(awarded), satelliteAwards: delivered };
     const { container } = render(
@@ -328,7 +364,11 @@ describe('every completed satellite result consumer names the actual award', () 
   it('does not call an unknown podium value chips or a ticket', () => {
     const props = {
       ...finishedSatellite(awarded),
-      satelliteAwards: { ready: true, failed: true, kindFor: () => 'unknown' as const },
+      satelliteAwards: {
+        ready: true,
+        failed: true,
+        awardFor: () => ({ kind: 'unknown' as const }),
+      },
     };
     const { container } = render(
       <MemoryRouter>

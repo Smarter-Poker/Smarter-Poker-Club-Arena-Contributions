@@ -17936,6 +17936,7 @@ function LiveTablePage({
                     /* Round 12: lets the ranking card's Play Again seat the
                        player into the open same-stake sibling game. */
                     tournamentId: tid || undefined,
+                    userId,
                     winningCards:
                       position === 1
                         ? (tableStateRef.current.players[

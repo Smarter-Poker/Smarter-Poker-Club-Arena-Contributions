@@ -289,6 +289,42 @@ describe('Rewards on a finished satellite', () => {
     expect(container.textContent).not.toContain('Cash 160');
   });
 
+  it('shows both recorded components when a capped field pays its left over to the last seat', async () => {
+    const entries = Array.from({ length: 33 }, (_, i) =>
+      entry(i + 1, `Player ${i + 1}`, 'winner', 100, i + 1, i === 32 ? 417 : 10)
+    );
+    const payee = entries[32];
+    const event = props({ prize_pool: 737, satellite_seats: 33 }, entries);
+    h.rows = entries.map((e, i) => ({
+      id: String(i + 1).padStart(3, '0'),
+      tournament_id: event.tournament.id,
+      user_id: e.user_id,
+      position: i + 1,
+      source: 'satellite_seat',
+      amount: '10.00',
+      recorded_by: 'settlement',
+      metadata: { satellite_target_id: TARGET },
+    }));
+    h.rows.push({
+      id: '034',
+      tournament_id: event.tournament.id,
+      user_id: payee.user_id,
+      position: 33,
+      source: 'satellite_remainder',
+      amount: '407.00',
+      recorded_by: 'credit_and_log',
+      metadata: {},
+    });
+    const { container } = render(<RewardsTab {...event} currentUserId={payee.user_id} />);
+    const expected = 'Registered Seat (10) + Left Over 407';
+    await waitFor(() =>
+      expect(container.querySelector('.rw-hero .tl-num')?.textContent).toBe(expected)
+    );
+    expect(container.querySelector('.rw-row.tl-row--hero .rw-prize')?.textContent).toBe(expected);
+    expect(container.querySelector('.rw-hero .tl-num--accent')?.textContent).toBe('417');
+    expect(container.querySelectorAll('.rw-row.tl-row--hero')).toHaveLength(1);
+  });
+
   it('says it awards seats, and no more, when no award was recorded per player', () => {
     const { container } = render(
       <RewardsTab
@@ -336,6 +372,29 @@ describe('satellite award delivery is proven, not guessed from qualification', (
     await waitFor(() => expect(container.textContent).toContain('Award Details Are Unavailable'));
     expect(container.textContent).not.toContain('1 Ticket');
   });
+  it('keeps a completed prize unclassified when a same-owner receipt disagrees with its place', async () => {
+    const payee = ENTRIES.find((e) => e.position === 9)!;
+    h.rows = h.rows.map((row) => (row.user_id === payee.user_id ? { ...row, position: 8 } : row));
+    h.plan = {
+      data: {
+        ok: true,
+        ready: true,
+        seats: 8,
+        ticket_value: 100,
+        source_pool: 810,
+        remainder_value: 10,
+        remainder_position: 9,
+      },
+      error: null,
+    };
+    const { container } = render(<RewardsTab {...props()} currentUserId={payee.user_id} />);
+    await waitFor(() =>
+      expect(container.querySelector('.rw-hero .tl-num')?.textContent).toBe('Value 10')
+    );
+    expect(container.querySelector('.rw-row.tl-row--hero .rw-prize')?.textContent).toBe('Value 10');
+    expect(container.querySelector('[data-testid="satellite-left-over-badge"]')).toBeNull();
+  });
+
   it('does not let an old event response erase the new event receipt', async () => {
     let finishOld!: (value: { data: Array<Record<string, unknown>>; error: null }) => void;
     h.pending = new Promise((resolve) => {
@@ -415,7 +474,15 @@ describe('page-owned satellite evidence', () => {
     const { container } = render(
       <RewardsTab
         {...props()}
-        satelliteAwards={{ ready: true, failed: false, kindFor: () => 'ticket' }}
+        satelliteAwards={{
+          ready: true,
+          failed: false,
+          awardFor: (_userId, value) => ({
+            kind: 'ticket',
+            amount: Number(value),
+            remainderAmount: 0,
+          }),
+        }}
       />
     );
     expect(container.textContent).toContain('1 Ticket (100)');
@@ -773,6 +840,81 @@ describe('If You Bust Now on a satellite', () => {
     await waitFor(() => expect(heroFigure(container)).toEqual(['If You Bust Now', 'Seat']));
   });
 
+  it.each([true, false])(
+    'shows a seat and its folded remainder once with entry closed=%s',
+    async (closed) => {
+      h.plan = {
+        data: {
+          ...FROZEN,
+          provisional: !closed,
+          seats: 33,
+          ticket_value: 10,
+          source_pool: 737,
+          remainder_value: 407,
+          remainder_position: 33,
+          next_seat_gap: null,
+        },
+        error: null,
+      };
+      const live = field(33);
+      const { container } = render(
+        <RewardsTab
+          {...live}
+          tournament={{
+            ...live.tournament,
+            prize_pool: 737,
+            prize_pool_finalized: closed,
+          }}
+        />
+      );
+      await waitFor(() =>
+        expect(rows(container)).toEqual([
+          [
+            '1st - 32nd',
+            closed ? '32 Seats Into The Target Event' : '32 Seats At Current Pool',
+            '10 Ticket',
+          ],
+          ['33rd', 'Seat (10) + Left Over 407', '417 Total'],
+        ])
+      );
+      expect(tiles(container)).toMatchObject({
+        [closed ? 'Seats Awarded' : 'Seats At Current Pool']: '33',
+      });
+      if (closed) {
+        expect(heroFigure(container)).toEqual([
+          'If You Bust Now',
+          'Seat (10) + Left Over 407 (417 Total)',
+        ]);
+      } else {
+        expect(container.textContent).not.toContain('If You Bust Now');
+      }
+    }
+  );
+
+  it('shows the folded first-place award in Diamonds without a second seat or a zero-place range', async () => {
+    h.plan = {
+      data: {
+        ...FROZEN,
+        seats: 1,
+        ticket_value: 50,
+        source_pool: 62,
+        remainder_value: 12,
+        remainder_position: 1,
+      },
+      error: null,
+    };
+    const { container } = render(<RewardsTab {...field(1, true)} />);
+    await waitFor(() =>
+      expect(rows(container)).toEqual([
+        ['1st', 'Seat (50 Diamonds) + Left Over 12 Diamonds', '62 Diamonds Total'],
+      ])
+    );
+    expect(heroFigure(container)).toEqual([
+      'If You Bust Now',
+      'Seat (50 Diamonds) + Left Over 12 Diamonds (62 Diamonds Total)',
+    ]);
+  });
+
   it('pays the left over on the left-over place', async () => {
     h.plan = { data: { ...FROZEN, remainder_value: 10.5 }, error: null };
     const { container } = render(<RewardsTab {...field(20)} />);
@@ -784,7 +926,9 @@ describe('If You Bust Now on a satellite', () => {
   it('pays the left over in Diamonds on a Diamond satellite', async () => {
     h.plan = { data: { ...FROZEN, remainder_value: 40 }, error: null };
     const { container } = render(<RewardsTab {...field(20, true)} />);
-    await waitFor(() => expect(heroFigure(container)).toEqual(['If You Bust Now', 'Left Over 40']));
+    await waitFor(() =>
+      expect(heroFigure(container)).toEqual(['If You Bust Now', 'Left Over 40 Diamonds'])
+    );
   });
 
   it('pays nothing outside the seats and the left over', async () => {
@@ -795,7 +939,7 @@ describe('If You Bust Now on a satellite', () => {
 });
 
 describe('a finished satellite labels its left-over row', () => {
-  it('badges the left-over recipient by the frozen plan, not as plain cash', async () => {
+  it('badges the recorded left-over recipient shown in the frozen plan', async () => {
     h.plan = {
       data: {
         ok: true,

@@ -56,6 +56,7 @@ import { endHudSessionRecap, peekHudSessionRecap } from '../../services/playerHu
 import { VIP_MEMBERSHIP_PURCHASE_PATH } from '../../hooks/useVipIntroEligibility';
 import { publicOrigin } from '../../lib/appBase';
 import { downloadBlob } from '../../utils/downloadCsv';
+import { useFoldedSatelliteRemainder } from './useFoldedSatelliteRemainder';
 import { TROPHY_PATHS, type ShareTier } from './rankingTrophy';
 import { formatPrizeCentsAtUnit, moneySuffixAtUnit } from '../../utils/format';
 
@@ -271,8 +272,9 @@ function formatDuration(totalSeconds: number): string {
  * prize's kind, the band says it was won, and the medal carries the cup in the
  * first-place metal, because winning a seat is winning the satellite.
  */
-function deliveryWord(kind: 'seat' | 'ticket' | 'cash'): string {
-  return kind === 'seat' ? 'Seat' : kind === 'ticket' ? 'Ticket' : 'Cash';
+function deliveryWord(kind: 'seat' | 'ticket' | 'cash', unitCents: number): string {
+  if (kind === 'cash') return moneySuffixAtUnit(unitCents).trim() || 'Cash';
+  return kind === 'seat' ? 'Seat' : 'Ticket';
 }
 
 /**
@@ -490,6 +492,13 @@ export default function TournamentRankingCard({
   }, [dismiss]);
 
   const qualification = result.satelliteQualification;
+  const foldedRemainder = useFoldedSatelliteRemainder(result);
+  const foldedDelivery =
+    qualification?.deliveryKind === 'seat'
+      ? 'Registered Seat'
+      : qualification?.deliveryKind === 'ticket'
+        ? 'Entry Ticket'
+        : 'Seat Substitute';
   /* A provisional satellite place is not shown anywhere on the card (the
      medal, the share line, the Place tile): it can still move at settlement. */
   const place = !qualification && result.resultProvisional === true ? null : result.finishPlace;
@@ -521,14 +530,19 @@ export default function TournamentRankingCard({
     .join(' · ');
 
   /* The headline figure and its label, once, for the card and the image. */
-  const payoutAmount = qualification?.amount ?? totalWon;
-  const payoutLabel = qualification
-    ? qualification.deliveryKind === 'seat'
-      ? 'Target Entry:'
-      : qualification.deliveryKind === 'ticket'
-        ? 'Entry Ticket:'
-        : 'Cash Award:'
-    : 'Total Payout:';
+  const payoutAmount = qualification ? qualification.amount + (foldedRemainder ?? 0) : totalWon;
+  const payoutLabel =
+    foldedRemainder !== null
+      ? 'Total Award Value:'
+      : qualification
+        ? qualification.deliveryKind === 'seat'
+          ? 'Target Entry:'
+          : qualification.deliveryKind === 'ticket'
+            ? 'Entry Ticket:'
+            : moneySuffixAtUnit(unitCents)
+              ? 'Diamond Award:'
+              : 'Cash Award:'
+        : 'Total Payout:';
   const payoutCents = Math.round((Number(payoutAmount) || 0) * 100);
   /* SETTLEMENT PENDING (Burls, 2026-11-01). A bust card can render before the
      engine's elimination commit has priced the place - the host backfills for
@@ -558,11 +572,13 @@ export default function TournamentRankingCard({
   const placeWord = placeTitle(place, Boolean(qualification) && place == null);
   const tier = qualification ? 'trc2__medal--gold' : medalClass(place);
   const pillText = qualification
-    ? deliveryWord(qualification.deliveryKind)
+    ? deliveryWord(qualification.deliveryKind, unitCents)
     : place != null
       ? `#${place}`
       : null;
-  const bandWord = qualification ? `${deliveryWord(qualification.deliveryKind)} Won` : 'Finished';
+  const bandWord = qualification
+    ? `${deliveryWord(qualification.deliveryKind, unitCents)} Won`
+    : 'Finished';
   const subtitleText = shortEventName(eventName);
   useEffect(() => {
     let live = true;
@@ -740,9 +756,22 @@ export default function TournamentRankingCard({
                 label: 'Buy-In',
                 value: result.buyInAmount == null ? '-' : fmt(result.buyInAmount),
               },
-              { label: 'Prize', value: settlementPending ? 'Pending' : fmt(result.prize) },
+              ...(qualification && foldedRemainder !== null
+                ? [
+                    { label: foldedDelivery, value: fmt(qualification.amount) },
+                    { label: 'Left Over', value: fmt(foldedRemainder) },
+                  ]
+                : [{ label: 'Prize', value: settlementPending ? 'Pending' : fmt(result.prize) }]),
               { label: 'Bounties', value: fmt(result.bountyWinnings) },
-              { label: qualification ? 'Award' : 'Total Payout', value: payoutDisplay },
+              {
+                label:
+                  foldedRemainder !== null
+                    ? 'Total Award Value'
+                    : qualification
+                      ? 'Award'
+                      : 'Total Payout',
+                value: payoutDisplay,
+              },
               { label: 'Knockouts', value: String(result.knockouts) },
               { label: 'Rebuys', value: String(result.rebuys) },
               { label: 'Add Ons', value: String(result.addOns) },
@@ -939,6 +968,19 @@ export default function TournamentRankingCard({
               </span>
             </div>
           </div>
+          {qualification && foldedRemainder !== null && (
+            <div className="trc2__payout-split">
+              <span className="trc2__payout-part">
+                {foldedDelivery} {moneyAtUnit(qualification.amount, unitCents)}
+                {moneySuffixAtUnit(unitCents)}
+              </span>
+              <span aria-hidden="true"> + </span>
+              <span className="trc2__payout-part">
+                Left Over {moneyAtUnit(foldedRemainder, unitCents)}
+                {moneySuffixAtUnit(unitCents)}
+              </span>
+            </div>
+          )}
           {result.bountyWinnings > 0 && (
             <div className="trc2__payout-split">
               <span className="trc2__payout-part">

@@ -85,6 +85,9 @@ describe('the plan wording', () => {
 
   it('names the left over and its place, in the event unit', () => {
     expect(satelliteLeftOverLine(PROJECTED, chips)).toBe('Left Over 10.50 To 18th Place');
+    expect(satelliteLeftOverLine({ ...PROJECTED, remainderPosition: 17 }, chips)).toBe(
+      'Left Over 10.50 Added To The 17th Place Seat'
+    );
     expect(satelliteLeftOverLine({ ...PROJECTED, remainderValue: 1250.4 }, diamonds)).toBe(
       'Left Over 1,250 To 18th Place'
     );

@@ -1092,7 +1092,8 @@ export default function DetailOverviewTab({
                 {qualifiers.map((player) => (
                   <li key={player.user_id} className="dov-finisher dov-finisher--qualified">
                     <span className="dov-finisher__pos">
-                      {awardEvidence.kindFor(player.user_id, player.prize) === 'seat'
+                      {awardEvidence.awardFor(player.user_id, player.prize, player.position)
+                        .kind === 'seat'
                         ? 'Seat'
                         : 'Win'}
                     </span>
@@ -1101,8 +1102,9 @@ export default function DetailOverviewTab({
                       <div className="dov-podium__prize">
                         {Number(player.prize) > 0
                           ? satelliteAwardLabel(
-                              awardEvidence.kindFor(player.user_id, player.prize),
-                              formatPrizeAtUnit(Number(player.prize), overviewUnitCents),
+                              awardEvidence.awardFor(player.user_id, player.prize, player.position),
+                              Number(player.prize),
+                              (value) => formatPrizeAtUnit(value, overviewUnitCents),
                               moneySuffixAtUnit(overviewUnitCents)
                             )
                           : 'Award Details Unavailable'}
@@ -1130,8 +1132,9 @@ export default function DetailOverviewTab({
                     {prizeValue > 0
                       ? isSatellite
                         ? satelliteAwardLabel(
-                            awardEvidence.kindFor(player.user_id, player.prize),
-                            formatPrizeAtUnit(prizeValue, overviewUnitCents),
+                            awardEvidence.awardFor(player.user_id, player.prize, player.position),
+                            prizeValue,
+                            (value) => formatPrizeAtUnit(value, overviewUnitCents),
                             moneySuffixAtUnit(overviewUnitCents)
                           )
                         : podiumPrize(prizeValue)

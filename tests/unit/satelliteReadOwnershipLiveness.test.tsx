@@ -102,7 +102,7 @@ it('ends a stalled recorded-award read as unknown without inventing ticket or ca
   });
   expect(result.current.ready).toBe(true);
   expect(result.current.failed).toBe(true);
-  expect(result.current.kindFor('winner', 10)).toBe('unknown');
+  expect(result.current.awardFor('winner', 10).kind).toBe('unknown');
   expect(m.signals[0]?.aborted).toBe(true);
 });
 it('an explicit retry after list timeout reads a new complete result', async () => {
@@ -175,6 +175,6 @@ it('retains authoritative remainder evidence and unknown recipients after a succ
   );
   await waitFor(() => expect(result.current.ready).toBe(true));
   expect(result.current.failed).toBe(false);
-  expect(result.current.kindFor('winner', 10)).toBe('remainder');
-  expect(result.current.kindFor('other', 10)).toBe('unknown');
+  expect(result.current.awardFor('winner', 10).kind).toBe('remainder');
+  expect(result.current.awardFor('other', 10).kind).toBe('unknown');
 });

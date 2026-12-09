@@ -403,6 +403,31 @@
   border-color: #35d95a;
 }
 
+.tournament-results-page.arena-workspace
+  [data-satellite='true']
+  :is(.tr-standings-cols, .tr-standing-row) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) 32px minmax(42px, 0.4fr) minmax(0, 0.9fr);
+}
+
+.tournament-results-page.arena-workspace [data-satellite='true'] .tr-col-num {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .tournament-results-page.arena-workspace
+    [data-satellite='true']
+    :is(.tr-standings-cols, .tr-standing-row) {
+    grid-template-columns: minmax(0, 1.55fr) 24px minmax(35px, 0.5fr) minmax(0, 1fr);
+  }
+
+  .tournament-results-page.arena-workspace
+    [data-satellite='true']
+    :is(.tr-standings-cols, .tr-standing-row)
+    > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+
 .tournament-results-page.arena-workspace .tr-standing-row--top {
   border-color: #74dfff;
 }

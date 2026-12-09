@@ -1028,7 +1028,11 @@ export default function TournamentResultsPage() {
 
                 {/* Expanded Results — Tabs */}
                 {selectedTournament?.id === t.id && (
-                  <div className="tr-event__detail" onClick={(event) => event.stopPropagation()}>
+                  <div
+                    className="tr-event__detail"
+                    data-satellite={selectedIsSatellite || undefined}
+                    onClick={(event) => event.stopPropagation()}
+                  >
                     {/* Tab Buttons */}
                     <div className="arena-switch tr-detail-tabs">
                       <button
@@ -1125,7 +1129,11 @@ export default function TournamentResultsPage() {
                         {getOrdinalPosition(topEarner.position)}) With{' '}
                         {selectedIsSatellite
                           ? satelliteAwardTotalLabel(
-                              satelliteAwards.kindFor(topEarner.user_id, topEarner.prize),
+                              satelliteAwards.awardFor(
+                                topEarner.user_id,
+                                topEarner.prize,
+                                topEarner.position
+                              ),
                               topEarner.prize,
                               topEarner.bounty_winnings,
                               unitAmount,
@@ -1229,8 +1237,9 @@ export default function TournamentResultsPage() {
                                 {r.prize > 0
                                   ? selectedIsSatellite
                                     ? satelliteAwardLabel(
-                                        satelliteAwards.kindFor(r.user_id, r.prize),
-                                        unitAmount(r.prize),
+                                        satelliteAwards.awardFor(r.user_id, r.prize, r.position),
+                                        r.prize,
+                                        unitAmount,
                                         selectedUnitSuffix
                                       )
                                     : unitAmount(r.prize)
@@ -1266,7 +1275,7 @@ export default function TournamentResultsPage() {
                                 {total > 0
                                   ? selectedIsSatellite
                                     ? satelliteAwardTotalLabel(
-                                        satelliteAwards.kindFor(r.user_id, r.prize),
+                                        satelliteAwards.awardFor(r.user_id, r.prize, r.position),
                                         r.prize,
                                         r.bounty_winnings,
                                         unitAmount,

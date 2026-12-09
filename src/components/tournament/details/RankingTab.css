@@ -241,6 +241,15 @@
   white-space: nowrap;
 }
 
+.rk-row.rk-row--satellite-award {
+  grid-template-columns: 26px 34px minmax(0, 1fr) fit-content(45%);
+}
+
+.rk-row--satellite-award .tl-num {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* "Won", under what a finished player was paid. */
 .rk-won {
   color: var(--tl-text-dim);
@@ -476,6 +485,12 @@
 @media (max-width: 480px) {
   .rk-row {
     grid-template-columns: 22px 30px minmax(0, 1fr) auto;
+  }
+  .rk-row.rk-row--satellite-award {
+    grid-template-columns: 22px 30px minmax(0, 1fr);
+  }
+  .rk-row--satellite-award .rk-nums {
+    grid-column: 2 / -1;
   }
   /* A 13-character club name, a six-figure stack and a toggle do not share a
      375px line. The legend keeps its rail and text on one row and drops the

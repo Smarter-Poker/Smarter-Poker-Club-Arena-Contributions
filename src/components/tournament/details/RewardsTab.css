@@ -181,6 +181,17 @@
   white-space: normal;
 }
 
+.rw-list .rw-row--combined-plan {
+  grid-template-columns: 54px minmax(0, 1fr) fit-content(32%);
+}
+
+.rw-row--combined-plan .tl-name,
+.rw-row--combined-plan .rw-prize,
+.rw-hero .rw-bust-now {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* ── THE PODIUM ───────────────────────────────────────────────────────────
    Three steps of the same accent, each one sitting slightly lower and lit
    slightly less than the one above it. No metal, no yellow: the hierarchy is

@@ -119,6 +119,35 @@ the receipts display as `Registered Seat (2,000 Diamonds)` and
 `tests/unit/satelliteAwardEvidence.test.ts` and
 `tests/unit/aSatelliteRewardsTabShowsSeats.test.tsx`.
 
+When entries cap the seat count, the same place can earn both awards.
+Tournament `7704ae4f-81d7-4e5e-ba38-f80f06f967ef` froze a 737-chip pool
+with 33 seats worth 10 chips each. The last seat absorbed the 407 chips left
+over. The 33rd-place standing therefore recorded 417. Its two payout receipts
+identify a registered seat worth 10 and a separate 407-chip remainder. All
+33 seats together account for 330 chips, and the remainder accounts for the
+other 407.
+
+On a completed event, `recordedSatelliteAward` reconciles the whole prize to
+the player's receipts in the event currency. Two components require distinct
+receipts at the standing's exact finishing position, one proven seat, reusable
+ticket or cash substitute, and one remainder. The completed result displays
+each component once. A missing, conflicting or partially readable pair leaves
+the standing's recorded value visible with award details unavailable. A
+single remainder also covers a pool that buys zero seats. The live plan puts
+both components on the same place. Only a frozen plan prices the player's
+current bust. On Session Results, the qualification receipt supplies the
+primary award. A bounded lookup of that owner's payout receipts and standing
+adds the remainder only after event, entry, place and total agree. This also
+works on a previously saved card or an exit notification carrying the primary
+amount alone. `tests/components/aRankedSatelliteCardShowsItsFoldedAward.test.tsx`
+exercises both card views and the receipt checks.
+
+`tests/unit/satelliteAwardEvidence.test.ts` checks the components, cents,
+owner, event and place. The real Rewards, Ranking and archive regressions run
+in `tests/unit/aSatelliteRewardsTabShowsSeats.test.tsx`,
+`tests/unit/finishedTournamentSaysWhatHappened.test.tsx` and
+`tests/components/tournamentArchiveReadIdentity.test.tsx`.
+
 The identity cases and routing checks run in
 `tests/unit/satelliteEventIdentity.test.ts`. Client and engine tests cover
 restart at the seat line, simultaneous eliminations, cash-deal exclusion and

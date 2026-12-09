@@ -27,7 +27,7 @@ vi.mock('../../src/components/tournament/details/useDownlineIds', () => ({
   useDownlineIds: () => ({ downlineIds: new Set(), carriesDownline: false }),
 }));
 vi.mock('../../src/components/tournament/details/useSatelliteAwards', () => ({
-  useSatelliteAwards: () => ({ kindFor: () => null }),
+  useSatelliteAwards: () => ({ awardFor: () => ({ kind: 'unknown' }) }),
   satelliteAwardLabel: () => '',
   satelliteAwardNotice: () => null,
 }));
