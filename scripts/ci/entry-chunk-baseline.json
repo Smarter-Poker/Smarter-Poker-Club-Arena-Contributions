@@ -1,7 +1,7 @@
 {
-  "entry_gz_kb": 157,
-  "_size_reference": "Historical entry-only gzip comparison retained from b15808f. The module list below comes from the December 9 Rollup graph. The current compressed entry size awaits a completed production build.",
-  "modules": [
+  "entry_gz_kb": 173,
+  "_size_reference": "Production Build job 148114117411 (run 48248848358) measured the entry chunk at 173 KiB gzip across 217 source modules. The four-file initial load measured 318 KiB gzip.",
+ules": [
     "src/App.tsx",
     "src/components/ConnectionStatusBar.tsx",
     "src/components/arena/diamondArenaRoutes.ts",
