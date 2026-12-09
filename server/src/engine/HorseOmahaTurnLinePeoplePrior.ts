@@ -21,8 +21,9 @@
  *  3. The balanced share for the price, as weight behind a thin cell: (n x people + K x balanced) / (n + K).
  * Identity never enters: the same arithmetic for every bettor; only the data is people-only.
  */
+// omahaPeopleTablesArePerPlayer: the table comes through the one door (the per-player one inside the option's frame)
+import { omahaTurnLinePeopleTable } from './HorseOmahaPeopleTables.js';
 import { potFraction, priceBandOf, recordKeyOf } from './HorseRecordKey.js';
-import { OMAHA_TURN_LINE_PEOPLE_PRIOR_DATA } from './HorseOmahaTurnLinePeoplePrior.data.js';
 import { omahaBetSizeBucket } from './HorseOmahaFacingBetEv.js';
 import { omahaEquilibriumAnchor } from './HorseOmahaEquilibriumAnchor.js';
 import {
@@ -70,7 +71,7 @@ export function omahaTurnLinePeopleCell(
   line: OmahaTurnFlopLine,
   hidden: boolean
 ): { n: number; share: number | null; nonTop20: number | null } {
-  const table = OMAHA_TURN_LINE_PEOPLE_PRIOR_DATA.turn[line][multiway ? 'mw' : 'hu'] as Record<
+  const table = omahaTurnLinePeopleTable().turn[line][multiway ? 'mw' : 'hu'] as Record<
     string,
     LineCell
   >;

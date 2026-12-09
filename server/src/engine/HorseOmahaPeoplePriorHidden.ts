@@ -21,7 +21,11 @@
  * all is the anchor alone. No clamp on the output: a cell is a fit, not a rule.
  * Public events only (a fold and a muck are public; no card is read). People-only bettors; no identity input.
  */
-import { OMAHA_PEOPLE_PRIOR_HIDDEN_DATA } from './HorseOmahaPeoplePriorHidden.data.js';
+// omahaPeopleTablesArePerPlayer: the table comes through the one door (the per-player one inside the option's frame)
+import {
+  omahaPeoplePriorHiddenTable,
+  type OmahaPeoplePriorHiddenTable,
+} from './HorseOmahaPeopleTables.js';
 
 export type OmahaPeoplePriorFlopPot = 'limped' | 'single' | 'reraised';
 export type OmahaPeoplePriorTurnLine = 'x' | 'b' | 'c';
@@ -39,7 +43,7 @@ export interface OmahaPeoplePriorHiddenKey {
  *  thin after that is blended toward the equilibrium anchor by the caller). */
 export const OMAHA_PEOPLE_PRIOR_HIDDEN_POOL_BETS = 30;
 
-type HiddenRow = (typeof OMAHA_PEOPLE_PRIOR_HIDDEN_DATA)[string];
+type HiddenRow = OmahaPeoplePriorHiddenTable[string];
 const rowN = (c: HiddenRow | undefined): number =>
   c ? c.shown + (c.hiddenCounted ? c.hidden : 0) : 0;
 const okShare = (c: HiddenRow | undefined): c is HiddenRow =>
@@ -60,8 +64,9 @@ export function omahaPeoplePriorHiddenCell(
   if (!key || (street !== 'flop' && street !== 'turn')) return null;
   const b = bucket === 'over' ? 'big' : bucket;
   const w = multiway ? 'mw' : 'hu';
-  const g = OMAHA_PEOPLE_PRIOR_HIDDEN_DATA[`${street}|${key.game}|${w}|${b}|${key.split}`];
-  const a = OMAHA_PEOPLE_PRIOR_HIDDEN_DATA[`${street}|all|${w}|${b}|${key.split}`];
+  const T = omahaPeoplePriorHiddenTable();
+  const g = T[`${street}|${key.game}|${w}|${b}|${key.split}`];
+  const a = T[`${street}|all|${w}|${b}|${key.split}`];
   const ng = okShare(g) ? rowN(g) : 0;
   const pa = okShare(a) ? Math.min(OMAHA_PEOPLE_PRIOR_HIDDEN_POOL_BETS, rowN(a)) : 0;
   if (!(ng + pa > 0)) return { n: 0, share: null, nonTop20: null };
@@ -101,8 +106,9 @@ export function omahaPeoplePriorHiddenFraction(
   if (!key || (street !== 'flop' && street !== 'turn')) return null;
   const b = bucket === 'over' ? 'big' : bucket;
   const w = multiway ? 'mw' : 'hu';
-  const g = OMAHA_PEOPLE_PRIOR_HIDDEN_DATA[`${street}|${key.game}|${w}|${b}|${key.split}`];
-  const a = OMAHA_PEOPLE_PRIOR_HIDDEN_DATA[`${street}|all|${w}|${b}|${key.split}`];
+  const T = omahaPeoplePriorHiddenTable();
+  const g = T[`${street}|${key.game}|${w}|${b}|${key.split}`];
+  const a = T[`${street}|all|${w}|${b}|${key.split}`];
   const frac = (c: HiddenRow | undefined): number =>
     c && c.hiddenCounted && rowN(c) > 0 ? c.hidden / rowN(c) : 0;
   const ng = okShare(g) ? rowN(g) : 0;

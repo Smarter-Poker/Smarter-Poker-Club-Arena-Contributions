@@ -19,8 +19,16 @@
  * street before; vsAgg: the other player did; chk: nobody did) | size (a<40, b40-70, c70-110, d>110 per cent of the pot),
  * and the same without the line ("all"). Each cell keeps n answers, folds, raises, and eq = the sum over its answers
  * of the equilibrium fold B / (P + B) of the bet answered (the fold a minimum-defence player gives that bet).
+ *
+ * omahaPeopleTablesArePerPlayer (PLO lead-16, 2026-12-08; per-person grouping ported from lead-15 fe52c2e6 / 75103270):
+ *   fit --export <export.json,...> --per-player-out <HorseOmahaPeopleFold.perPlayer.data.ts> [--out <tables.json>]
+ * reads the rows of server/scripts/omaha-facing-bet-people-prior-export.sql (people-export-rows.mjs; the Horse list is
+ * the export's own is_horse) and writes the same cells fitted over PEOPLE (the answering person counted once; PLO4 and
+ * PLO5 pooled per person) beside the live table, through server/scripts/omaha-people-tables-per-player.mjs.
  */
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { PerPlayerLedger } from './people-per-player-fit-lib.mjs';
+import { horsesOfExport, readExportFiles, toFoldPullRow } from './people-export-rows.mjs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -125,15 +133,22 @@ export function lineOf(d, prev, u) {
   return last === null ? 'chk' : last === u ? 'agg' : 'vsAgg';
 }
 
-function main() {
+async function main() {
   if (argv[0] !== 'fit') {
     console.error('usage: fit --in <dir> --horses <json> --out <json> --version <label>');
     process.exit(2);
   }
   const dir = arg('in');
-  const HORSE = new Set(JSON.parse(readFileSync(arg('horses'), 'utf8')).map((r) => r.id));
+  const exportRows = arg('export') ? readExportFiles(String(arg('export')).split(',')) : null;
+  const HORSE = exportRows
+    ? horsesOfExport(exportRows)
+    : new Set(JSON.parse(readFileSync(arg('horses'), 'utf8')).map((r) => r.id));
   const cells = {};
-  const add = (key, fold, raise, eq) => {
+  // omahaPeopleTablesArePerPlayer: the same answers by the answering PERSON (in memory only), games pooled
+  const PPL = new PerPlayerLedger();
+  const add = (key, fold, raise, eq, person) => {
+    if (person !== undefined)
+      PPL.add(key.slice(key.indexOf('|') + 1), person, { n: 1, fold, raise, eq });
     const c = (cells[key] ??= { n: 0, fold: 0, raise: 0, eq: 0 });
     c.n++;
     c.fold += fold;
@@ -144,15 +159,19 @@ function main() {
   let used = 0;
   let from = null;
   let to = null;
-  for (const f of readdirSync(dir)
-    .filter((x) => x.endsWith('.json'))
-    .sort()) {
-    let rows;
-    try {
-      rows = JSON.parse(readFileSync(join(dir, f), 'utf8'));
-    } catch {
-      continue;
-    }
+  const batches = exportRows
+    ? [exportRows.map(toFoldPullRow)]
+    : readdirSync(dir)
+        .filter((x) => x.endsWith('.json'))
+        .sort()
+        .map((f) => {
+          try {
+            return JSON.parse(readFileSync(join(dir, f), 'utf8'));
+          } catch {
+            return null;
+          }
+        });
+  for (const rows of batches) {
     if (!Array.isArray(rows)) continue;
     for (const h of rows) {
       read++;
@@ -180,8 +199,8 @@ function main() {
         const fold = r.act === 'fold' ? 1 : 0;
         const raise = r.raise ? 1 : 0;
         const eq = b.amt / (b.pot + b.amt);
-        add(`${v}|${st}|all|${sizeOf(ratio)}`, fold, raise, eq);
-        add(`${v}|${st}|${line}|${sizeOf(ratio)}`, fold, raise, eq);
+        add(`${v}|${st}|all|${sizeOf(ratio)}`, fold, raise, eq, r.u);
+        add(`${v}|${st}|${line}|${sizeOf(ratio)}`, fold, raise, eq, r.u);
       }
     }
   }
@@ -193,7 +212,19 @@ function main() {
     sizes: { 'a<40': [0, 0.4], 'b40-70': [0.4, 0.7], 'c70-110': [0.7, 1.1], 'd>110': [1.1, null] },
     cells: Object.fromEntries(Object.entries(cells).sort(([a], [b]) => (a < b ? -1 : 1))),
   };
-  writeFileSync(arg('out'), JSON.stringify(out, null, 1) + '\n');
+  if (arg('out')) writeFileSync(arg('out'), JSON.stringify(out, null, 1) + '\n');
+  if (arg('per-player-out')) {
+    const { writeAnswerTablePerPlayer } =
+      await import('../../server/scripts/omaha-people-tables-per-player.mjs');
+    writeAnswerTablePerPlayer(
+      PPL,
+      arg('per-player-out'),
+      'OMAHA_PEOPLE_FOLD_PER_PLAYER',
+      'scripts/ops/omaha-people-fold-fit.mjs',
+      'HorseOmahaPeopleFold.ts and HorseOmahaV38PeopleFold.ts',
+      { handsRead: read, handsUsed: used }
+    );
+  }
   console.log(JSON.stringify({ read, used, cells: Object.keys(cells).length, from, to }));
 }
 

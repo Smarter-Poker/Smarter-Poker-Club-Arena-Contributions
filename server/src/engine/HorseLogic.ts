@@ -1,4 +1,8 @@
 import { omahaRiverPotKeyOf } from './HorseOmahaRiverPotPrior.js';
+import {
+  omahaPeopleTablesArePerPlayerNow,
+  withOmahaPeopleTablesPerPlayer,
+} from './HorseOmahaPeopleTables.js';
 import { potFraction, withRecordCensusSuspended } from './HorseRecordKey.js';
 import { omahaTurnPotKeyOf, omahaTurnPotPairedRealization } from './HorseOmahaTurnPotPrior.js';
 import { omahaRiverFrequencySpotOf } from './HorseOmahaRiverFrequencyPrior.js';
@@ -4454,6 +4458,16 @@ export interface HorseDecideOpts {
    * only turns a fold into a call: where the served price calls, nothing changes.
    */
   omahaTurnBetPriorIsPotTypeSplit?: boolean;
+  /**
+   * omahaPeopleTablesArePerPlayer (PLO lead-16 worker people-tables 2026-12-08, default OFF, read `=== true`; game
+   * scope PLO4/PLO5 cash, tables and Lightning). Every live Omaha people table (facing-bet bettor cells with their hidden,
+   * river pot type, turn pot type and turn line splits; people's fold to an opening bet, heads-up and multiway; people's
+   * fold to a raise) is read from its fit PER PLAYER (each person counted once; a cell one player or three players
+   * dominate carries its parent) instead of the pooled tally, in which one PLO5 person was 60-89% of every PLO5 cell.
+   * HorseOmahaPeopleTables.ts is the one door; this decision's frame (HorseLogic.decide) opens it. Both directions:
+   * whatever the readers' prices do with the cell. Ported from lead-15 (peopleCellsArePerBettor, fe52c2e6).
+   */
+  omahaPeopleTablesArePerPlayer?: boolean;
   /** omahaRecordReadsItsOwnCell (default OFF, PLO-OWNER lead-13 worker KEYTYPE 2026-12-03): every price reads a
    *  bettor's own record against people's share in the record's own cell (game, street, line, size band, field and
    *  hidden counting of the learner), never against a cell of another key (HorseRecordKey, findings L1-L8) */
@@ -22184,6 +22198,69 @@ export class HorseLogic {
       });
       for (const [option, game] of scopedOff)
         if (telemetryOn(opts)) noteFire(`omaha_option_game_scope_${option}_off_in_plo${game}_seen`);
+    }
+    // omahaPeopleTablesArePerPlayer (PLO lead-16 2026-12-08, default OFF; HorseOmahaPeopleTables.ts): with the option
+    // on (after the game scope above) in a PLO4/PLO5 cash decision, the decision is made with the per-player people
+    // tables' frame open, so every people table it reads is the per-player one. A nested decision whose options do not
+    // carry it closes the frame again (the frame follows the options, never the other way). PER-HAND OPTION RECEIPT
+    // (postflop, telemetry armed): the same decision is made again with the option off, on the same RNG position
+    // (rewound), telemetry suspended and the deep-dive collector detached; it decides nothing, and a different action
+    // records omaha_people_tables_per_player_changed (off action > on action). Off: nothing here runs.
+    if (opts.omahaPeopleTablesArePerPlayer !== true && omahaPeopleTablesArePerPlayerNow())
+      return withOmahaPeopleTablesPerPlayer(false, () =>
+        HorseLogic.decide(
+          player,
+          gameState,
+          style,
+          mods,
+          opts,
+          rangeCapture,
+          planReadCapture,
+          deepDiveCapture
+        )
+      );
+    if (
+      opts.omahaPeopleTablesArePerPlayer === true &&
+      !omahaPeopleTablesArePerPlayerNow() &&
+      omahaOptionGameOf(player, gameState) !== null
+    ) {
+      const rng0 = saveFastRandom();
+      const on = withOmahaPeopleTablesPerPlayer(true, () =>
+        HorseLogic.decide(
+          player,
+          gameState,
+          style,
+          mods,
+          opts,
+          rangeCapture,
+          planReadCapture,
+          deepDiveCapture
+        )
+      );
+      if (gameState.stage !== 'preflop' && telemetryOn(opts)) {
+        const rng1 = saveFastRandom();
+        let off: HorseDecision | null = null;
+        try {
+          restoreFastRandom(rng0);
+          off = withHorseDeepDiveCapture(undefined, false, () =>
+            withBrainTelemetrySuspended(() =>
+              HorseLogic.decide(player, gameState, style, mods, {
+                ...opts,
+                omahaPeopleTablesArePerPlayer: false,
+              })
+            )
+          );
+        } catch {
+          off = null;
+        } finally {
+          restoreFastRandom(rng1);
+        }
+        if (off && off.action !== on.action) {
+          noteFire('omaha_people_tables_per_player_changed');
+          noteDecisionRuleReceipt('omaha_people_tables_per_player_changed', off, on);
+        }
+      }
+      return on;
     }
     // omahaBlanketRowsOffInPlo45Cash (EMERG lane BLANKET-AUDIT 2026-11-21, default OFF;
     // HorseOmahaBlanketRowsOffInPlo45Cash.ts): with the switch on, in a PLO4/PLO5 cash decision every blanket row on

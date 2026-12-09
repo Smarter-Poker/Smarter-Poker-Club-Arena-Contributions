@@ -52,6 +52,11 @@
  * or river), never a fold. PLO4/PLO5 cash, high only, one board, no bomb pot; heads-up spots, PLO6, hold'em and
  * tournaments are untouched. Pure: no telemetry, no state, no random draw.
  */
+// omahaPeopleTablesArePerPlayer: the table comes through the one door (the per-player one inside the option's frame)
+import {
+  OMAHA_MULTIWAY_RIVER_FOLD_LIVE_VERSION,
+  omahaMultiwayRiverFoldCells,
+} from './HorseOmahaPeopleTables.js';
 import type { HorseDecision, SeatPlayer } from '../types.js';
 import type { HorseGameStateV2 } from './HorseLogic.js';
 import { omahaCardImpactAmounts } from './HorseOmahaCardImpact.js';
@@ -65,7 +70,6 @@ import {
   type OmahaRiverOpeningFoldRecord,
 } from './HorseOmahaRiverOpeningBet.js';
 import { OMAHA_STRONG_HAND_CHECK_FOLD_PRIOR_OPPS } from './HorseOmahaStrongHandCheck.js';
-import tables from './HorseOmahaMultiwayRiverFoldTables.json' with { type: 'json' };
 
 interface PeopleCell {
   n: number;
@@ -73,8 +77,8 @@ interface PeopleCell {
   raise: number;
   eq: number;
 }
-const T = tables as unknown as { version: string; cells: Record<string, PeopleCell> };
-export const OMAHA_MULTIWAY_RIVER_FOLD_VERSION: string = T.version;
+const cellsOf = (): Readonly<Record<string, PeopleCell>> => omahaMultiwayRiverFoldCells();
+export const OMAHA_MULTIWAY_RIVER_FOLD_VERSION: string = OMAHA_MULTIWAY_RIVER_FOLD_LIVE_VERSION;
 
 const fin = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -112,14 +116,14 @@ export function omahaMultiwayRiverPeopleFold(
   // a size above every measured cell reads the biggest measured one
   for (
     let i = ORDER.indexOf(size);
-    i < ORDER.length && !T.cells[`${game}|${field}|all|${size}`];
+    i < ORDER.length && !cellsOf()[`${game}|${field}|all|${size}`];
     i++
   )
     size = ORDER[i];
-  const all = T.cells[`${game}|${field}|all|${size}`];
+  const all = cellsOf()[`${game}|${field}|all|${size}`];
   if (!all) return { m: 1, n: 0 };
   const mSize = shrink(all, k, 1);
-  return { m: shrink(T.cells[`${game}|${field}|${line}|${size}`], k, mSize), n: all.n };
+  return { m: shrink(cellsOf()[`${game}|${field}|${line}|${size}`], k, mSize), n: all.n };
 }
 
 export interface OmahaMultiwayRiverBluffSpot {

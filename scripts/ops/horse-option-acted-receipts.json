@@ -1526,6 +1526,13 @@
       "prefixes": ["omaha_turn_checked_flop_record_"],
       "unlessOn": []
     },
+    "omahaPeopleTablesArePerPlayer": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": ["omaha_people_tables_per_player_changed"],
+      "prefixes": ["omaha_people_tables_per_player_"],
+      "unlessOn": []
+    },
     "omahaTurnBetPriorIsPotTypeSplit": {
       "releaseDefault": "off",
       "source": "declared",

@@ -22,9 +22,20 @@
  *   caller   per street: 2 x the mean beat share (share of holdings that beat it on that board) of a person's shown
  *            holding after calling a bet: the width of a uniform top region with the same mean.
  * Every cell carries its n. Run from server/:
- *   npx tsx scripts/omaha-facing-bet-people-prior-fit.ts <out.data.ts> <export.json>...
+ *   npx tsx scripts/omaha-facing-bet-people-prior-fit.ts <out.data.ts> <export.json>... [--per-player-only]
+ *
+ * omahaPeopleTablesArePerPlayer (PLO lead-16, 2026-12-08): every cell above, and the hidden, river pot type and turn pot
+ * type splits written beside it, is also tallied PER PERSON (in memory only; no identity is written) and fitted over
+ * players (scripts/ops/people-per-player-fit-lib.mjs, ported from lead-15 fe52c2e6) into the *.perPlayer.data.ts files
+ * beside each live file: the same shapes, n = the effective number of observations of a bootstrap over people, every
+ * row carrying bettors / topWeight / top3Weight / merged. With --per-player-only only those files are written (the
+ * live tables keep their own fit windows, byte for byte).
  */
 import { readFileSync, writeFileSync } from 'node:fs';
+// @ts-expect-error untyped pure ops library
+import { PerPlayerLedger } from '../../scripts/ops/people-per-player-fit-lib.mjs';
+// @ts-expect-error untyped generator module beside this script
+import { writeFacingBetPerPlayerTables } from './omaha-people-tables-per-player.mjs';
 import type { Card } from '../src/types.js';
 import { scoreOmahaHiPartial } from '../src/engine/HorseEval.js';
 import {
@@ -207,7 +218,15 @@ const splitOf = (key: string): SplitCell => {
   return c;
 };
 
-const [out, ...files] = process.argv.slice(2);
+const PER_PLAYER_ONLY = process.argv.includes('--per-player-only');
+const [out, ...files] = process.argv.slice(2).filter((x) => x !== '--per-player-only');
+/** omahaPeopleTablesArePerPlayer: every observation above, by the person it belongs to (in memory only). Keys:
+ *  bluff|street|w|bucket, fold|street|w|bucket, nt|street|w|bucket, reg|w|bucket (river regions), flop|w|bucket,
+ *  caller|street, the hidden split key, rp|<river pot key>, tp|<turn pot key>, pr|<paired river key>. */
+const PPL = new PerPlayerLedger();
+const pp = (key: string, uid: string | undefined, fields: Record<string, number>): void => {
+  if (uid) PPL.add(key, uid, fields);
+};
 let hands = 0;
 let used = 0;
 let usedFlop = 0;
@@ -247,6 +266,10 @@ for (const f of files) {
     let aggressorChecked = false;
     const pendingFlop: {
       seat: number;
+      uid: string | undefined;
+      w: 'hu' | 'mw';
+      bucket: string;
+      splitKey: string;
       cell: FlopCell;
       V: number;
       byPerson: boolean;
@@ -257,6 +280,12 @@ for (const f of files) {
     let flopFirstIsRaise = false;
     const pending: {
       seat: number;
+      uid: string | undefined;
+      w: 'hu' | 'mw';
+      bucket: string;
+      splitKey: string | null;
+      riverPotKey: string | null;
+      turnPotKeys: string[];
       street: 'turn' | 'river';
       cell: Cell;
       V: number;
@@ -271,6 +300,7 @@ for (const f of files) {
     // omahaTurnBetPriorIsPotTypeSplit: the person's heads-up turn bet whose river is measured (paired turn board)
     let tpr: {
       seat: number;
+      uid: string | undefined;
       pot: string;
       called: boolean;
       allIn: boolean;
@@ -312,6 +342,11 @@ for (const f of files) {
           const c = fold[street][active > 2 ? 'mw' : 'hu'][omahaBetSizeBucket(frac)];
           c.n++;
           if (act === 'fold') c.k++;
+          pp(
+            `fold|${street}|${active > 2 ? 'mw' : 'hu'}|${omahaBetSizeBucket(frac)}`,
+            P.get(a.seat)?.userId,
+            { n: 1, k: act === 'fold' ? 1 : 0 }
+          );
         }
         if (act === 'call') calls.push({ seat: a.seat, street });
       }
@@ -324,8 +359,27 @@ for (const f of files) {
           const ag = earlier.filter((e) => aggrOn[e].has(a.seat)).length;
           const ca = earlier.filter((e) => !aggrOn[e].has(a.seat) && callOn[e].has(a.seat)).length;
           const V = OMAHA_EV_VALUE_SHARE[street][bucket as 'raise'] * 0.8 ** ag * 0.9 ** ca;
+          const wKey = active > 2 ? 'mw' : 'hu';
+          const lineKey = aggrOn.flop.has(a.seat) ? 'b' : flopWagers > 0 ? 'c' : 'x';
+          const potKey = preRaises === 0 ? 'limped' : preRaises === 1 ? 'single' : 'reraised';
           pending.push({
             seat: a.seat,
+            uid: P.get(a.seat)?.userId,
+            w: wKey,
+            bucket,
+            splitKey: street === 'turn' ? `turn|${h.gv}|${wKey}|${bucket}|${lineKey}` : null,
+            riverPotKey:
+              street === 'river' && !isRaise && active === 2 ? `${bucket}|${potKey}` : null,
+            turnPotKeys:
+              street === 'turn' && !isRaise
+                ? [
+                    `${wKey}|${bucket}|${lineKey}|${potKey}`,
+                    `ref|${omahaBetReadBucketOf(frac)}|all`,
+                    ...(flopFirstBettor === a.seat && !flopFirstIsRaise
+                      ? [`ref|${omahaBetReadBucketOf(frac)}|barrel`]
+                      : []),
+                  ]
+                : [],
             street,
             cell: bluff[street][active > 2 ? 'mw' : 'hu'][bucket],
             V,
@@ -366,6 +420,7 @@ for (const f of files) {
       if (st === 'turn' && tpr === null && act === 'bet' && cur === 0 && person && active === 2) {
         tpr = {
           seat: a.seat,
+          uid: P.get(a.seat)?.userId,
           pot: preRaises === 0 ? 'limped' : preRaises === 1 ? 'single' : 'reraised',
           called: false,
           allIn: a.action === 'all_in',
@@ -421,6 +476,12 @@ for (const f of files) {
             const others = h.players.filter((p) => p.seat !== a.seat && !folded.has(p.seat));
             pendingFlop.push({
               seat: a.seat,
+              uid: P.get(a.seat)?.userId,
+              w: active > 2 ? 'mw' : 'hu',
+              bucket,
+              splitKey: `flop|${h.gv}|${active > 2 ? 'mw' : 'hu'}|${bucket}|${
+                preRaises === 0 ? 'limped' : preRaises === 1 ? 'single' : 'reraised'
+              }`,
               cell: flopCells[active > 2 ? 'mw' : 'hu'][bucket],
               V: OMAHA_FLOP_EV_VALUE_SHARE[bucket] * line,
               byPerson: others.length === 1 && others[0].isHorse === false,
@@ -451,6 +512,7 @@ for (const f of files) {
           const c = turnPairedRiverOf(key);
           c.n++;
           if (!tpr.barrel) c.k++;
+          pp(`pr|${key}`, tpr.uid, { n: 1, k: tpr.barrel ? 0 : 1 });
         }
     }
     // hidden: not shown, and a voluntary give-up (checked, then folded to a bet) or a muck at the showdown (he never
@@ -466,10 +528,21 @@ for (const f of files) {
       P.get(seat)?.isHorse === false &&
       !shownBy(seat) &&
       (giveUp.has(seat) || (!folded.has(seat) && liveAtEnd >= 2));
-    for (const b of pendingFlop) if (!shownBy(b.seat) && hiddenOf(b.seat)) b.split.h++;
-    for (const b of pending) if (b.split && !shownBy(b.seat) && hiddenOf(b.seat)) b.split.h++;
+    for (const b of pendingFlop)
+      if (!shownBy(b.seat) && hiddenOf(b.seat)) {
+        b.split.h++;
+        pp(b.splitKey, b.uid, { h: 1 });
+      }
     for (const b of pending)
-      if (!shownBy(b.seat) && hiddenOf(b.seat)) for (const c of b.turnPot) c.h++;
+      if (b.split && !shownBy(b.seat) && hiddenOf(b.seat)) {
+        b.split.h++;
+        pp(b.splitKey!, b.uid, { h: 1 });
+      }
+    for (const b of pending)
+      if (!shownBy(b.seat) && hiddenOf(b.seat)) {
+        for (const c of b.turnPot) c.h++;
+        for (const k of b.turnPotKeys) pp(`tp|${k}`, b.uid, { h: 1 });
+      }
     let any = false;
     const bs = new Map<string, number>();
     const strength = (seat: number, street: 'turn' | 'river'): number | null => {
@@ -505,6 +578,13 @@ for (const f of files) {
       if (s > b.V) b.split.k++;
       if (s > OMAHA_PEOPLE_RECORD_VALUE_BEAT_SHARE) b.split.kTop20++;
       if (b.byPerson) b.cell.answeredByAPerson++;
+      const fk = {
+        n: 1,
+        k: s > b.V ? 1 : 0,
+        kTop20: s > OMAHA_PEOPLE_RECORD_VALUE_BEAT_SHARE ? 1 : 0,
+      };
+      pp(`flop|${b.w}|${b.bucket}`, b.uid, fk);
+      pp(b.splitKey, b.uid, fk);
       anyFlop = true;
     }
     for (const b of pending) {
@@ -514,6 +594,21 @@ for (const f of files) {
       // the price's other region: turn, every non-value holding; river, the weakest OMAHA_EV_BLUFF_POOL of holdings
       // (a shown hand between the value edge and that pool is counted as value: the conservative side)
       if (s > (b.street === 'river' ? Math.max(b.V, 1 - OMAHA_EV_BLUFF_POOL) : b.V)) b.cell.k++;
+      {
+        const kTop20 = s > OMAHA_PEOPLE_RECORD_VALUE_BEAT_SHARE ? 1 : 0;
+        const kV = s > b.V ? 1 : 0;
+        pp(`bluff|${b.street}|${b.w}|${b.bucket}`, b.uid, {
+          n: 1,
+          k: s > (b.street === 'river' ? Math.max(b.V, 1 - OMAHA_EV_BLUFF_POOL) : b.V) ? 1 : 0,
+        });
+        pp(`nt|${b.street}|${b.w}|${b.bucket}`, b.uid, { n: 1, k: kTop20 });
+        if (b.splitKey) pp(b.splitKey, b.uid, { n: 1, k: kV, kTop20 });
+        const core = s <= b.V ? 1 : 0;
+        const middle = !core && s <= 1 - OMAHA_EV_BLUFF_POOL ? 1 : 0;
+        if (b.street === 'river') pp(`reg|${b.w}|${b.bucket}`, b.uid, { n: 1, core, middle });
+        for (const k of b.turnPotKeys) pp(`tp|${k}`, b.uid, { n: 1, k: kV, kTop20 });
+        if (b.riverPotKey) pp(`rp|${b.riverPotKey}`, b.uid, { n: 1, core, middle, kTop20 });
+      }
       b.nt.n++;
       if (s > OMAHA_PEOPLE_RECORD_VALUE_BEAT_SHARE) b.nt.k++;
       if (b.split) {
@@ -544,6 +639,7 @@ for (const f of files) {
       if (s === null) continue;
       callerSum[c.street].n++;
       callerSum[c.street].s += s;
+      pp(`caller|${c.street}`, P.get(c.seat)?.userId, { n: 1, s });
       any = true;
     }
     if (any) used++;
@@ -631,7 +727,7 @@ const ts = `/**
  */
 export const OMAHA_FACING_BET_PEOPLE_PRIOR_DATA = ${JSON.stringify(data, null, 2)} as const;
 `;
-writeFileSync(out, ts);
+if (!PER_PLAYER_ONLY) writeFileSync(out, ts);
 // omahaPeoplePriorCountsHiddenBets: the split cells, in their own generated file beside the data file
 // the same split pooled over the two games (key game 'all'): the people cell a thin per-game cell shrinks toward
 for (const [key, c] of [...splitCells.entries()]) {
@@ -668,9 +764,10 @@ const hiddenCells = Object.fromEntries(
     })
 );
 const cellsOut = out.replace(/[^/]*$/, 'HorseOmahaPeoplePriorHidden.data.ts');
-writeFileSync(
-  cellsOut,
-  `/**
+if (!PER_PLAYER_ONLY)
+  writeFileSync(
+    cellsOut,
+    `/**
  * GENERATED by server/scripts/omaha-facing-bet-people-prior-fit.ts (the same people-only export and filters as
  * HorseOmahaFacingBetPeoplePrior.data.ts). Do not edit by hand: re-run the fit. Read by HorseOmahaPeoplePriorHidden.ts
  * (omahaPeoplePriorCountsHiddenBets). Key: street|game (plo4, plo5, or all = both games pooled)|hu or mw|size bucket|split (flop: limped / single / reraised
@@ -692,8 +789,8 @@ export const OMAHA_PEOPLE_PRIOR_HIDDEN_DATA: Readonly<
   >
 > = ${JSON.stringify(hiddenCells, null, 2)};
 `
-);
-console.log(JSON.stringify(data));
+  );
+if (!PER_PLAYER_ONLY) console.log(JSON.stringify(data));
 
 // omahaRiverBetPriorIsPotTypeSplit: the heads-up river bet cells by pot type, in their own generated file
 const riverPotOut = Object.fromEntries(
@@ -710,9 +807,10 @@ const riverPotOut = Object.fromEntries(
       },
     ])
 );
-writeFileSync(
-  out.replace(/[^/]*$/, 'HorseOmahaRiverPotPrior.data.ts'),
-  `/**
+if (!PER_PLAYER_ONLY)
+  writeFileSync(
+    out.replace(/[^/]*$/, 'HorseOmahaRiverPotPrior.data.ts'),
+    `/**
  * GENERATED by server/scripts/omaha-facing-bet-people-prior-fit.ts (the same people-only export and filters as
  * HorseOmahaFacingBetPeoplePrior.data.ts). Do not edit by hand: re-run the fit. Read by HorseOmahaRiverPotPrior.ts
  * (omahaRiverBetPriorIsPotTypeSplit). Key: size bucket|pot type (limped / single / reraised). A person's shown
@@ -732,7 +830,7 @@ export const OMAHA_RIVER_POT_PRIOR_DATA: Readonly<
   >
 > = ${JSON.stringify(riverPotOut, null, 2)};
 `
-);
+  );
 
 // omahaTurnBetPriorIsPotTypeSplit: the turn bet cells by pot type and flop line, and the record references, in their
 // own generated file (shown-only shares; hidden bets reported, not counted). The 'all' line of a pot type pools x, b, c.
@@ -759,9 +857,10 @@ const turnPotOut = Object.fromEntries(
       },
     ])
 );
-writeFileSync(
-  out.replace(/[^/]*$/, 'HorseOmahaTurnPotPrior.data.ts'),
-  `/**
+if (!PER_PLAYER_ONLY)
+  writeFileSync(
+    out.replace(/[^/]*$/, 'HorseOmahaTurnPotPrior.data.ts'),
+    `/**
  * GENERATED by server/scripts/omaha-facing-bet-people-prior-fit.ts (the same people-only export and filters as
  * HorseOmahaFacingBetPeoplePrior.data.ts). Do not edit by hand: re-run the fit. Read by HorseOmahaTurnPotPrior.ts
  * (omahaTurnBetPriorIsPotTypeSplit). A person's shown TURN BETS (never a raise), PLO4 and PLO5 pooled. Key
@@ -781,13 +880,16 @@ export const OMAHA_TURN_POT_PRIOR_DATA: Readonly<
 export const OMAHA_TURN_POT_PAIRED_RIVER_DATA: Readonly<
   Record<string, { n: number; checkDown: number | null }>
 > = ${JSON.stringify(
-    Object.fromEntries(
-      [...turnPairedRiver.entries()]
-        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        .map(([key, c]) => [key, { n: c.n, checkDown: c.n > 0 ? r3(c.k / c.n) : null }])
-    ),
-    null,
-    2
-  )};
+      Object.fromEntries(
+        [...turnPairedRiver.entries()]
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([key, c]) => [key, { n: c.n, checkDown: c.n > 0 ? r3(c.k / c.n) : null }])
+      ),
+      null,
+      2
+    )};
 `
-);
+  );
+
+// omahaPeopleTablesArePerPlayer (lead-16): the per-player files beside the live ones, from the same observations
+writeFacingBetPerPlayerTables(PPL, out.replace(/[^/]*$/, ''), { hands, used, usedFlop });

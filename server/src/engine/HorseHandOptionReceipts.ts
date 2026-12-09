@@ -35,6 +35,8 @@
  */
 export const HAND_OPTION_RULE_RECEIPTS = {
   omaha_people_prior_changed: 'omahaFacingBetPriorIsPeopleMeasured',
+  // omahaPeopleTablesArePerPlayer (lead-16 2026-12-08): the decision with the option off, compared in HorseLogic.decide
+  omaha_people_tables_per_player_changed: 'omahaPeopleTablesArePerPlayer',
   omaha_turn_line_prior_changed: 'omahaTurnFacingBetPriorIsLineSplit',
   omaha_mw_river_people_prior_changed: 'omahaMultiwayRiverBetPriorIsPeopleMeasured',
   omaha_hidden_give_up_priced_call: 'omahaHiddenBetsArePricedAsGiveUps',
@@ -151,6 +153,7 @@ export const HAND_OPTION_RECEIPT_OPTIONS = [
   'holdemTournamentAllInCallIsPriced',
   'cashDefenceTrimColdCalls',
   'omahaFacingBetPriorIsPeopleMeasured',
+  'omahaPeopleTablesArePerPlayer',
   'omahaTurnFacingBetPriorIsLineSplit',
   'omahaMultiwayRiverBetPriorIsPeopleMeasured',
   'omahaHiddenBetsArePricedAsGiveUps',

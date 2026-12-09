@@ -28,10 +28,8 @@
  * pots, shrunk toward every pot type by the same pseudo-bets). People-only bettors, shown cards only; no identity input.
  */
 import { recordKeyOf, type KeyedReference } from './HorseRecordKey.js';
-import {
-  OMAHA_TURN_POT_PAIRED_RIVER_DATA,
-  OMAHA_TURN_POT_PRIOR_DATA,
-} from './HorseOmahaTurnPotPrior.data.js';
+// omahaPeopleTablesArePerPlayer: the table comes through the one door (the per-player one inside the option's frame)
+import { omahaTurnPotPairedRiverTable, omahaTurnPotTable } from './HorseOmahaPeopleTables.js';
 import {
   omahaPeoplePriorFlopPotOf,
   omahaPeoplePriorTurnLineOf,
@@ -91,8 +89,8 @@ export function omahaTurnPotCell(
 ): { n: number; share: number | null } {
   const b = bucket === 'over' ? 'big' : bucket;
   const w = multiway ? 'mw' : 'hu';
-  const l = OMAHA_TURN_POT_PRIOR_DATA[`${w}|${b}|${key.line}|reraised`];
-  const a = OMAHA_TURN_POT_PRIOR_DATA[`${w}|${b}|all|reraised`];
+  const l = omahaTurnPotTable()[`${w}|${b}|${key.line}|reraised`];
+  const a = omahaTurnPotTable()[`${w}|${b}|all|reraised`];
   const nl = l && l.n > 0 && l.share !== null ? l.n : 0;
   const P = a && a.n > 0 && a.share !== null ? Math.min(OMAHA_TURN_POT_PRIOR_POOL_BETS, a.n) : 0;
   if (!(nl + P > 0)) return { n: 0, share: null };
@@ -106,7 +104,7 @@ export function omahaTurnPotCell(
  *  size bucket, heads-up and multiway pooled, pot-blind, shown only. Null when not measured. */
 export function omahaTurnPotRecordReference(potFrac: number, barrel: boolean): number | null {
   const c =
-    OMAHA_TURN_POT_PRIOR_DATA[`ref|${omahaBetReadBucketOf(potFrac)}|${barrel ? 'barrel' : 'all'}`];
+    omahaTurnPotTable()[`ref|${omahaBetReadBucketOf(potFrac)}|${barrel ? 'barrel' : 'all'}`];
   if (!c || !(c.n > 0) || c.nonTop20 === null || !(c.nonTop20 > 0) || !(c.nonTop20 < 1))
     return null;
   return c.nonTop20;
@@ -134,8 +132,8 @@ export function omahaTurnPotRecordReferenceKeyed(potFrac: number, barrel: boolea
 /** The measured check-down share after a called heads-up turn bet on a paired turn in a re-raised pot, shrunk toward
  *  every pot type by OMAHA_TURN_POT_PRIOR_POOL_BETS pseudo-bets. Null when neither is measured. */
 export function omahaTurnPotPairedRealization(): number | null {
-  const r = OMAHA_TURN_POT_PAIRED_RIVER_DATA['paired|reraised'];
-  const a = OMAHA_TURN_POT_PAIRED_RIVER_DATA['paired|all'];
+  const r = omahaTurnPotPairedRiverTable()['paired|reraised'];
+  const a = omahaTurnPotPairedRiverTable()['paired|all'];
   const nr = r && r.n > 0 && r.checkDown !== null ? r.n : 0;
   const P =
     a && a.n > 0 && a.checkDown !== null ? Math.min(OMAHA_TURN_POT_PRIOR_POOL_BETS, a.n) : 0;

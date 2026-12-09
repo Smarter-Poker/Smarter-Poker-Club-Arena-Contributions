@@ -26,7 +26,8 @@
  * The opponent memory keeps no showdown record of a player's calls by size (OMAHA_EV_CALLER_SHARE's own note), so
  * no per-player record moves W or C.
  */
-import { OMAHA_FACING_BET_PEOPLE_PRIOR_DATA } from './HorseOmahaFacingBetPeoplePrior.data.js';
+// omahaPeopleTablesArePerPlayer: the table comes through the one door (the per-player one inside the option's frame)
+import { omahaFacingBetPeopleTable } from './HorseOmahaPeopleTables.js';
 import { omahaBetSizeBucket } from './HorseOmahaFacingBetEv.js';
 
 /** Pseudo-observations of the equilibrium anchor behind each people cell (OMAHA_PEOPLE_PRIOR_ANCHOR_BETS). */
@@ -58,7 +59,7 @@ type Cell = { n: number; share: number | null };
 
 /** The people multiway fold cell for this bet; 'over' falls back to 'big' when unmeasured. */
 function foldCell(street: 'turn' | 'river', potFrac: number): Cell {
-  const t = OMAHA_FACING_BET_PEOPLE_PRIOR_DATA.fold[street].mw as Record<string, Cell>;
+  const t = omahaFacingBetPeopleTable().fold[street].mw as Record<string, Cell>;
   const b = omahaBetSizeBucket(potFrac);
   const c = t[b];
   if (c && c.n > 0 && c.share !== null) return c;
@@ -72,7 +73,7 @@ export function omahaPeopleMultiwayField(input: OmahaPeopleFieldInput): OmahaPeo
   const s = input.potFrac;
   if (!Number.isFinite(s) || s <= 0) return null;
   const K = OMAHA_MW_PEOPLE_FIELD_ANCHOR_N;
-  const caller = OMAHA_FACING_BET_PEOPLE_PRIOR_DATA.caller[input.street] as Cell;
+  const caller = omahaFacingBetPeopleTable().caller[input.street] as Cell;
   const anchorWidth = 1 / (1 + s);
   const cn = caller && caller.n > 0 && caller.share !== null ? caller.n : 0;
   const callerWidth = clamp(

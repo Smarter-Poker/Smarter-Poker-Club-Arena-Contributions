@@ -19,7 +19,8 @@
  * break-even there (the measured numbers are in the authority doc). No clamp on the output: a cell is a fit, not a
  * rule. People-only bettors, shown cards only; no identity input.
  */
-import { OMAHA_RIVER_POT_PRIOR_DATA } from './HorseOmahaRiverPotPrior.data.js';
+// omahaPeopleTablesArePerPlayer: the table comes through the one door (the per-player one inside the option's frame)
+import { omahaRiverPotTable } from './HorseOmahaPeopleTables.js';
 import {
   omahaPeoplePriorFlopPotOf,
   type OmahaPeoplePriorFlopPot,
@@ -62,7 +63,7 @@ export function omahaRiverPotCell(
 ): { regions: Regions; nonTop20: number | null } | null {
   if (!key) return null;
   const b = bucket === 'over' ? 'big' : bucket;
-  const c = OMAHA_RIVER_POT_PRIOR_DATA[`${b}|${key.pot}`];
+  const c = omahaRiverPotTable()[`${b}|${key.pot}`];
   if (!c || !(c.n > 0) || c.core === null || c.middle === null || c.bottom === null) return null;
   const P = pooled && pooled.n > 0 ? Math.min(OMAHA_RIVER_POT_PRIOR_POOL_BETS, pooled.n) : 0;
   const n = c.n + P;

@@ -485,21 +485,24 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
       ],
       icmOff53: [1, 'the v53 counterfactual closure (decidePreflopV7, rewound)'],
       saveFastRandom: [
-        4,
-        'saves the RNG position a counterfactual restores (+1 omahaHudReadsAreRecencyBlended, +1 omahaRiverRecordCountsMuckedBets rewound receipt)',
+        5,
+        'saves the RNG position a counterfactual restores (+1 omahaHudReadsAreRecencyBlended, +1 omahaRiverRecordCountsMuckedBets rewound receipt) (+1 omahaPeopleTablesArePerPlayer rewound receipt)',
       ],
       restoreFastRandom: [
-        5,
-        'restores the RNG position after a counterfactual (+2 omahaHudReadsAreRecencyBlended, +1 omahaRiverRecordCountsMuckedBets rewound receipt)',
+        7,
+        'restores the RNG position after a counterfactual (+2 omahaHudReadsAreRecencyBlended, +1 omahaRiverRecordCountsMuckedBets rewound receipt) (+2 omahaPeopleTablesArePerPlayer rewound receipt)',
       ],
-      withHorseDeepDiveCapture: [2, 'detaches the deep-dive collector for a counterfactual'],
+      withHorseDeepDiveCapture: [
+        3,
+        'detaches the deep-dive collector for a counterfactual (+1 omahaPeopleTablesArePerPlayer rewound receipt)',
+      ],
       withRecordCensusSuspended: [
         2,
         'suspends the test-only RecordCensus during telemetry-only facing-bet counterfactual receipts (omahaOwnRecordIsRecencyWeighted & omahaRiverRecordCountsMuckedBets); production: one null check',
       ],
       withBrainTelemetrySuspended: [
-        8,
-        'pauses the counters for telemetry-only counterfactual receipts (tight-read, omahaHudReadsAreRecencyBlended, omahaDeepTurnRealizationIsDynamic, omahaOwnRecordIsRecencyWeighted facing-bet & flop rules, omahaRiverRecordCountsMuckedBets)',
+        9,
+        'pauses the counters for telemetry-only counterfactual receipts (tight-read, omahaHudReadsAreRecencyBlended, omahaDeepTurnRealizationIsDynamic, omahaOwnRecordIsRecencyWeighted facing-bet & flop rules, omahaRiverRecordCountsMuckedBets) (+1 omahaPeopleTablesArePerPlayer rewound receipt)',
       ],
       withOncePerDecisionReceiptsSuppressed: [
         1,
@@ -557,8 +560,8 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
         'feeds the Phase 8 sentinel: only behind phase8Live, which is false inside a second look (checked below)',
       ],
       'HorseLogic.decide': [
-        1,
-        'omahaHudReadsAreRecencyBlended rewound counterfactual receipt (observeMind: false, telemetry: false, RNG restored in finally, style records kept); never alters the returned decision',
+        2,
+        'omahaHudReadsAreRecencyBlended rewound counterfactual receipt (observeMind: false, telemetry: false, RNG restored in finally, style records kept); never alters the returned decision (+1 the omahaPeopleTablesArePerPlayer rewound counterfactual with the option off: telemetry suspended, RNG restored in finally, deep-dive detached; never alters the returned decision)',
       ],
       'HorseMind.withDecisionEffectsDiscarded': [
         1,
@@ -566,6 +569,14 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
       ],
     },
     assigns: {
+      off: [
+        2,
+        'the omahaPeopleTablesArePerPlayer counterfactual result (a local), read only to choose a receipt',
+      ],
+      null: [
+        1,
+        'the omahaPeopleTablesArePerPlayer counterfactual local reset to null when it throws',
+      ],
       answer: [
         2,
         'attaches telemetry-only recencyOwnRecord / riverMuckedRecord changed metadata onto the already-computed facing-bet answer object; never alters verdict.call',

@@ -16,7 +16,8 @@
  * the equilibrium share of THIS raise. His own fold-to-raise record, where a price reads one, is then shrunk toward
  * this figure by the price itself, as before. People's answers only: no Horse answer enters (law). Pure.
  */
-import { OMAHA_PEOPLE_RAISE_FOLD_CELLS } from './HorseOmahaPeopleRaiseFold.data.js';
+// omahaPeopleTablesArePerPlayer: the table comes through the one door (the per-player one inside the option's frame)
+import { omahaPeopleRaiseFoldCells } from './HorseOmahaPeopleTables.js';
 
 export const OMAHA_PEOPLE_RAISE_FOLD_K = 20;
 
@@ -67,7 +68,7 @@ export function omahaPeopleRaiseFold(
   let f = clamp(i.equilibrium, 0, 1);
   let n = 0;
   for (let L = 2; L <= keys.length; L++) {
-    const c = OMAHA_PEOPLE_RAISE_FOLD_CELLS[keys.slice(0, L).join('|')];
+    const c = omahaPeopleRaiseFoldCells()[keys.slice(0, L).join('|')];
     if (!c) break;
     f = (c[1] + OMAHA_PEOPLE_RAISE_FOLD_K * f) / (c[0] + OMAHA_PEOPLE_RAISE_FOLD_K);
     n = c[0];

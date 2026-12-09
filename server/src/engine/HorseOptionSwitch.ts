@@ -539,6 +539,9 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   // 2026-12-01 PLO-OWNER lead-12 worker RR-TURN: a re-raised pot's turn bet priced on people's re-raised-pot turn bets
   // of the bettor's flop line, his record in its own unit; fold -> call only (ships dark)
   'omahaTurnBetPriorIsPotTypeSplit',
+  // 2026-12-08 PLO lead-16 worker people-tables: every live Omaha people table read from its fit PER PLAYER (each person
+  // counted once, a dominated cell carries its parent) instead of the pooled tally (ships dark)
+  'omahaPeopleTablesArePerPlayer',
   // 2026-12-03 PLO-OWNER lead-13 worker KEYTYPE: every price reads a bettor's own record against people's share in the
   // record's own cell (findings L1-L8 of the shared record key; both directions: ships dark)
   'omahaRecordReadsItsOwnCell',

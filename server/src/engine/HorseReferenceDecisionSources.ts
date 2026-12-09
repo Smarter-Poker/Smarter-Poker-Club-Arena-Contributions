@@ -137,6 +137,24 @@ export const HORSE_REFERENCE_DECISION_SOURCE_REASONS: Readonly<Record<string, st
       "the default-off pot-type river cell (lead-9 lane RV2 2026-11-27, omahaRiverBetPriorIsPotTypeSplit): inside omahaFacingBetEv in PLO4/PLO5 cash, heads-up, a river bet in a re-raised pot priced on people's shown river bets in re-raised pots, shrunk toward the pooled river cell; public preflop actions only",
     'src/engine/HorseOmahaRiverPotPrior.data.ts':
       'the generated pot-type river cells read by HorseOmahaRiverPotPrior.ts (people-only export, same fit as HorseOmahaFacingBetPeoplePrior.data.ts)',
+    'src/engine/HorseOmahaPeopleTables.ts':
+      'the one door to the Omaha people tables (omahaPeopleTablesArePerPlayer, default OFF; PLO lead-16 2026-12-08): every reader gets the live table, or inside the option frame the per-player table of the same shape',
+    'src/engine/HorseOmahaFacingBetPeoplePrior.perPlayer.data.ts':
+      'the generated per-player facing-bet people cells (omahaPeopleTablesArePerPlayer; people-only export, same filters as HorseOmahaFacingBetPeoplePrior.data.ts, fitted per person by scripts/ops/people-per-player-fit-lib.mjs)',
+    'src/engine/HorseOmahaPeoplePriorHidden.perPlayer.data.ts':
+      'the generated per-player hidden split cells (omahaPeopleTablesArePerPlayer; same export and fit as HorseOmahaPeoplePriorHidden.data.ts, fitted per person)',
+    'src/engine/HorseOmahaRiverPotPrior.perPlayer.data.ts':
+      'the generated per-player river pot type cells (omahaPeopleTablesArePerPlayer; same export and fit as HorseOmahaRiverPotPrior.data.ts, fitted per person)',
+    'src/engine/HorseOmahaTurnPotPrior.perPlayer.data.ts':
+      'the generated per-player turn pot type cells (omahaPeopleTablesArePerPlayer; same export and fit as HorseOmahaTurnPotPrior.data.ts, fitted per person)',
+    'src/engine/HorseOmahaTurnLinePeoplePrior.perPlayer.data.ts':
+      'the generated per-player turn line cells (omahaPeopleTablesArePerPlayer; same export and fit as HorseOmahaTurnLinePeoplePrior.data.ts, fitted per person)',
+    'src/engine/HorseOmahaPeopleFold.perPlayer.data.ts':
+      'the generated per-player people fold cells (omahaPeopleTablesArePerPlayer; scripts/ops/omaha-people-fold-fit.mjs on the people export, the answering person counted once)',
+    'src/engine/HorseOmahaMultiwayRiverFold.perPlayer.data.ts':
+      'the generated per-player multiway river fold cells (omahaPeopleTablesArePerPlayer; scripts/ops/omaha-multiway-river-fold-fit.mjs on the people export, the answering person counted once)',
+    'src/engine/HorseOmahaPeopleRaiseFold.perPlayer.data.ts':
+      'the generated per-player fold-to-a-raise cells (omahaPeopleTablesArePerPlayer; scripts/ops/omaha-people-raise-fold-fit.mjs on the people export, the answering person counted once)',
     'src/engine/HorseOmahaTurnPotPrior.ts':
       "the default-off re-raised pot turn cell (PLO-OWNER lead-12 worker RR-TURN 2026-12-01, omahaTurnBetPriorIsPotTypeSplit): inside omahaFacingBetEv in PLO4/PLO5 cash, a turn bet in a re-raised pot priced on people's shown re-raised-pot turn bets of the bettor's flop line and size, his record read in its own unit, and on a paired turn the measured river check-down share as the non-boat realization; fold to call only; public actions only",
     'src/engine/HorseOmahaTurnPotPrior.data.ts':

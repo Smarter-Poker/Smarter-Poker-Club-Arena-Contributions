@@ -21,7 +21,8 @@
  * The same function for every opponent: nothing is keyed on an account, a name or a person/Horse flag of the player
  * being priced; only the population's data source is people's play. Pure; reads a frozen table.
  */
-import tables from './HorseOmahaPeopleFoldTables.json' with { type: 'json' };
+// omahaPeopleTablesArePerPlayer: the table comes through the one door (the per-player one inside the option's frame)
+import { OMAHA_PEOPLE_FOLD_LIVE_VERSION, omahaPeopleFoldCells } from './HorseOmahaPeopleTables.js';
 import { OMAHA_STRONG_HAND_CHECK_FOLD_PRIOR_OPPS } from './HorseOmahaStrongHandCheck.js';
 
 interface PeopleCell {
@@ -30,8 +31,8 @@ interface PeopleCell {
   raise: number;
   eq: number;
 }
-const T = tables as unknown as { version: string; cells: Record<string, PeopleCell> };
-export const OMAHA_PEOPLE_FOLD_VERSION: string = T.version;
+const cellsOf = (): Readonly<Record<string, PeopleCell>> => omahaPeopleFoldCells();
+export const OMAHA_PEOPLE_FOLD_VERSION: string = OMAHA_PEOPLE_FOLD_LIVE_VERSION;
 
 export type OmahaPeopleFoldStreet = 'turn' | 'river';
 /** The bettor's line: agg he made the last wager of the street before; vsAgg the other player did; chk nobody did. */
@@ -66,14 +67,14 @@ export function omahaPeopleFoldMultiplier(
   // a size above every measured cell reads the biggest measured one
   for (
     let i = ORDER.indexOf(size);
-    i < ORDER.length && !T.cells[`${game}|${street}|all|${size}`];
+    i < ORDER.length && !cellsOf()[`${game}|${street}|all|${size}`];
     i++
   )
     size = ORDER[i];
-  const all = T.cells[`${game}|${street}|all|${size}`];
+  const all = cellsOf()[`${game}|${street}|all|${size}`];
   if (!all) return { m: 1, n: 0 };
   const mSize = shrink(all, k, 1);
-  const lineCell = line ? T.cells[`${game}|${street}|${line}|${size}`] : undefined;
+  const lineCell = line ? cellsOf()[`${game}|${street}|${line}|${size}`] : undefined;
   const m = line ? shrink(lineCell, k, mSize) : mSize;
   return { m, n: all.n };
 }
