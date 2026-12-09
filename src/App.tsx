@@ -59,7 +59,9 @@ import { startShellTelemetry } from './services/ShellTelemetryService';
 import { ConsoleSkinProvider } from './components/console/consoleSkin';
 // Layouts
 import AppLayout from './components/layouts/AppLayout';
-import LegacyClubToolRedirect from './components/navigation/LegacyClubToolRedirect';
+const LegacyClubToolRedirect = lazyWithRetry(
+  () => import('./components/navigation/LegacyClubToolRedirect')
+);
 import { ToastProvider } from './components/common/Toast';
 import ErrorBoundary from './components/common/ErrorBoundary';
 import RouteErrorBoundary from './components/common/RouteErrorBoundary';
@@ -86,8 +88,8 @@ import { useInTabLobbyActive, useInTabLobbyClubId } from './components/club/inTa
 
 // Auth Guards
 import { AuthGuard, GuestGuard } from './components/auth/AuthGuard';
-import ClubMemberGuard from './components/auth/ClubMemberGuard';
-import GameCreationGuard from './components/auth/GameCreationGuard';
+const ClubMemberGuard = lazyWithRetry(() => import('./components/auth/ClubMemberGuard'));
+const GameCreationGuard = lazyWithRetry(() => import('./components/auth/GameCreationGuard'));
 import TOSGuard from './components/legal/TOSGuard';
 /* THE APP ONLY (store readiness, phase 3). Both load through a dynamic import
    behind the compile-time constant, so the web bundle carries neither the age
