@@ -1,0 +1,13 @@
+{
+  "_owner": "fix/satellite-settlement-lane",
+  "_comment": "20261209012814 a_satellite_pays_its_place_and_left_over_at_the_bust: the bust commit of a frozen satellite records the true place and pays the left over once through one door the settlement also uses; the settlement raises one critical alert for a hand started after the seats; seat and left over winners get a notification and push.",
+  "tables": [],
+  "functions": [
+    "fn_ca_satellite_pay_left_over_locked",
+    "fn_ca_satellite_left_over_paid_at_bust",
+    "fn_ca_satellite_record_bust_places",
+    "fn_ca_satellite_flag_hands_after_seats",
+    "trg_ca_notify_satellite_seat_award"
+  ],
+  "columns": {}
+}
