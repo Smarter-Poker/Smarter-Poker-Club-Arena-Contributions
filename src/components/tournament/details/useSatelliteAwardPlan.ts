@@ -187,7 +187,7 @@ export function useSatelliteAwardPlan(
 
 /** The tournament row fields the plan's phase is read from. */
 export interface SatellitePlanSubject {
-  format_contract?: string | null;
+  format_contract?: unknown;
   id?: string | null;
   status?: string | null;
   prize_pool_finalized?: boolean | null;
