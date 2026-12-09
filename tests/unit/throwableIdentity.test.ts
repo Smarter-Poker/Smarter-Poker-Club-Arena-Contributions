@@ -38,6 +38,8 @@ describe('shared throwable identity', () => {
     const send = vi.fn().mockResolvedValue('ok');
     const channel = { on: vi.fn().mockReturnThis(), send };
     roomService.registerChannel('identity-test', channel as never);
+    // The sender is the account only at a table known not to be anonymous (2026-12-08).
+    roomService.setTableAnonymity('identity-test', false);
     const id = 'aa110000-0000-4000-8000-000000000001';
     try {
       await roomService.sendChat('identity-test', 'sender', '[THROW:magic_8_ball:2]', id);

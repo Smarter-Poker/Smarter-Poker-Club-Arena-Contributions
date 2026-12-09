@@ -1,0 +1,5 @@
+{
+  "_owner": "Migration 20261208201041_anonymous_hands_are_read_through_an_aliasing_reader.sql (security review W3C, 2026-12-08), PROMISED, NOT INSTALLED until merged and applied: declares the aliasing hand reader, its helpers and its secret.",
+  "functions": ["fn_ca_hand_is_anonymous", "fn_ca_anonymous_hand_names", "fn_ca_hand_json_for_viewer", "fn_ca_hand_for_viewer"],
+  "tables": ["ca_hand_alias_secret", "hand_history_for_viewer"]
+}

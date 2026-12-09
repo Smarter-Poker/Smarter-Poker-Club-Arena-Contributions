@@ -48,9 +48,27 @@ export interface GameEvent {
   sequence: number;
 }
 
+/**
+ * WHAT A VIEWER PUBLISHES ABOUT ITSELF ON THE TABLE CHANNEL (2026-12-08).
+ *
+ * `table:<id>` is a public Realtime channel: anyone holding the public key and
+ * the table id can join it and read every presence entry. Presence used to
+ * carry every viewer's account id and username, keyed on the account id, at
+ * every table, so an anonymous table (`tables.is_anonymous`, where the engine
+ * shows `Player <seat>` and aliases every other seat's id) handed each seat's
+ * real account to anyone watching the channel, and any table told a listener
+ * who was railing it.
+ *
+ * Presence now never carries identity for an observer, and carries it for a
+ * seated viewer only once the engine has said the table is NOT anonymous
+ * (`anonymity === false`): that is the one case in which the felt already
+ * shows the same name to everyone at the table. Unknown anonymity (before the
+ * first engine snapshot) publishes no identity. The presence key is a random
+ * token per connection, never the account id. Security review F4.3 / F5.8.
+ */
 export interface PlayerPresence {
-  userId: string;
-  username: string;
+  userId?: string;
+  username?: string;
   avatar?: string;
   seatNumber?: number;
   status: 'watching' | 'sitting' | 'away';
@@ -87,6 +105,12 @@ export class TableWebSocket {
   private tableId: string;
   private userId: string;
   private username: string;
+  /** false: the engine said this table is not anonymous. true or null: publish no identity. */
+  private anonymity: boolean | null;
+  /** Random per connection; never the account id (2026-12-08). */
+  private readonly presenceKey: string = TableWebSocket.newPresenceKey();
+  private presenceSeat: number | undefined = undefined;
+  private presenceStatus: PlayerPresence['status'] = 'watching';
 
   /** Resync attempts before we accept the gap. getTableState resolves null on failure. */
   private static readonly RESYNC_ATTEMPTS = 3;
@@ -116,11 +140,56 @@ export class TableWebSocket {
   private pendingEvents: GameEvent[] = [];
   private cleanupWakeListeners: (() => void) | null = null;
 
-  constructor(tableId: string, userId: string, username: string) {
+  constructor(tableId: string, userId: string, username: string, anonymity: boolean | null = null) {
     this.tableId = tableId;
     this.userId = userId;
     this.username = username;
+    this.anonymity = anonymity;
     this.attachWakeListeners();
+  }
+
+  private static newPresenceKey(): string {
+    const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+    if (c && typeof c.randomUUID === 'function') return 'viewer-' + c.randomUUID();
+    return 'viewer-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+  }
+
+  /** True only when the engine has said this table is not anonymous. */
+  private get identityMayBePublished(): boolean {
+    return this.anonymity === false;
+  }
+
+  /**
+   * The presence entry this viewer publishes. Identity only for a seated
+   * viewer at a table the engine has declared not anonymous; never for an
+   * observer, never while anonymity is unknown.
+   */
+  presencePayload(): PlayerPresence {
+    const entry: PlayerPresence = {
+      status: this.presenceStatus,
+      joinedAt: Date.now(),
+      ...(this.presenceSeat !== undefined ? { seatNumber: this.presenceSeat } : {}),
+    };
+    if (this.identityMayBePublished && this.presenceSeat !== undefined) {
+      entry.userId = this.userId;
+      entry.username = this.username;
+    }
+    return entry;
+  }
+
+  /**
+   * The engine's word on whether this table is anonymous (null: not known
+   * yet). A change re-publishes this viewer's presence so an entry that
+   * carried identity is replaced at once when a table turns out anonymous.
+   */
+  setAnonymity(anonymity: boolean | null): void {
+    if (this.anonymity === anonymity) return;
+    this.anonymity = anonymity;
+    if (this.isConnected && this.channel && !this.destroyed) {
+      void this.updatePresence({}).catch((error: unknown) =>
+        reportError(error, 'TableWS.presence.anonymity_retrack_failed')
+      );
+    }
   }
 
   private attachWakeListeners(): void {
@@ -284,7 +353,7 @@ export class TableWebSocket {
       // Create channel for this table
       this.channel = this.supabase.channel(`table:${this.tableId}`, {
         config: {
-          presence: { key: this.userId },
+          presence: { key: this.presenceKey },
           broadcast: { self: false },
         },
       });
@@ -360,12 +429,7 @@ export class TableWebSocket {
             roomService.registerChannel(this.tableId, subscribedChannel);
             this.notifyConnection(true);
             try {
-              await subscribedChannel.track({
-                userId: this.userId,
-                username: this.username,
-                status: 'watching',
-                joinedAt: Date.now(),
-              } as PlayerPresence);
+              await subscribedChannel.track(this.presencePayload());
             } catch (error) {
               reportError(error, 'TableWS.presence.track_failed');
             } finally {
@@ -582,7 +646,7 @@ export class TableWebSocket {
     const event: GameEvent = {
       type: 'PLAYER_ACTION',
       tableId: this.tableId,
-      playerId: this.userId,
+      ...(this.identityMayBePublished ? { playerId: this.userId } : {}),
       data: { action, ...data },
       timestamp: Date.now(),
       // 2026-08-22: was `this.lastSequence + 1` — a GUESS that peers read as
@@ -611,8 +675,8 @@ export class TableWebSocket {
     const event: GameEvent = {
       type: 'CHAT_MESSAGE',
       tableId: this.tableId,
-      playerId: this.userId,
-      data: { message, username: this.username },
+      ...(this.identityMayBePublished ? { playerId: this.userId } : {}),
+      data: { message, ...(this.identityMayBePublished ? { username: this.username } : {}) },
       timestamp: Date.now(),
       sequence: 0, // Chat doesn't need ordering
     };
@@ -633,12 +697,9 @@ export class TableWebSocket {
   async updatePresence(updates: Partial<PlayerPresence>): Promise<void> {
     if (this.destroyed || !this.channel || !this.isConnected) return;
 
-    await this.channel.track({
-      userId: this.userId,
-      username: this.username,
-      ...updates,
-      joinedAt: Date.now(),
-    } as PlayerPresence);
+    if ('seatNumber' in updates) this.presenceSeat = updates.seatNumber;
+    if (updates.status) this.presenceStatus = updates.status;
+    await this.channel.track(this.presencePayload());
   }
 
   /**
@@ -789,17 +850,21 @@ export interface UseTableWebSocketResult {
 export function useTableWebSocket(
   tableId: string,
   userId: string,
-  username: string
+  username: string,
+  /** The engine's word on `tables.is_anonymous`; null until it has spoken. */
+  anonymity: boolean | null = null
 ): UseTableWebSocketResult {
   const wsRef = useRef<TableWebSocket | null>(null);
   const usernameRef = useRef(username);
   usernameRef.current = username;
+  const anonymityRef = useRef(anonymity);
+  anonymityRef.current = anonymity;
   const [isConnected, setIsConnected] = useState(false);
   const [presence, setPresence] = useState<TablePresenceState | null>(null);
   const [lastEvent, setLastEvent] = useState<GameEvent | null>(null);
 
   useEffect(() => {
-    const ws = new TableWebSocket(tableId, userId, usernameRef.current);
+    const ws = new TableWebSocket(tableId, userId, usernameRef.current, anonymityRef.current);
     wsRef.current = ws;
 
     // Set up handlers
@@ -822,6 +887,10 @@ export function useTableWebSocket(
   useEffect(() => {
     wsRef.current?.setUsername(username);
   }, [username]);
+
+  useEffect(() => {
+    wsRef.current?.setAnonymity(anonymity);
+  }, [anonymity]);
 
   const sendAction = useCallback((action: string, data: Record<string, unknown>) => {
     return wsRef.current?.sendAction(action, data) ?? Promise.resolve(false);

@@ -2555,6 +2555,10 @@ function LiveTablePage({
      scrubs every seat's identity and the profile sync must stay off, or it
      paints the real face straight over the scrub. */
   const [tableIsAnonymous, setTableIsAnonymous] = useState(false);
+  /* The engine's word on `tables.is_anonymous`, null until its first snapshot
+     (2026-12-08). The public table channel publishes no identity while this is
+     anything but false: presence and the sender of a reaction or throw. */
+  const [tableAnonymity, setTableAnonymity] = useState<boolean | null>(null);
   const tableIsAnonymousRef = useRef(false);
   tableIsAnonymousRef.current = tableIsAnonymous;
   useEffect(() => {
@@ -2678,7 +2682,8 @@ function LiveTablePage({
   const { isConnected, presence, lastEvent, sendAction, sendChat, updateSeat } = useTableWebSocket(
     tableId || '',
     userId,
-    username
+    username,
+    tableAnonymity
   );
 
   // Phase 1.1 PR-3: authoritative engine WS. Always mounted so the WS
@@ -3208,6 +3213,7 @@ function LiveTablePage({
     }
     setAppliedExitSnapshot({ snapshot: engineSnapshot, tableId, userId });
     setTableIsAnonymous(mapped.isAnonymous);
+    setTableAnonymity(mapped.isAnonymous === true);
     /* Identity resolution BEFORE the card/status merge below: the engine owns
        the hand, the database owns the face, and a face the database has
        already changed is not repainted with the copy the engine took at deal
@@ -19812,6 +19818,14 @@ function LiveTablePage({
   const ambientSoundsAllowedRef = useRef(ambientSoundsAllowed);
   ambientSoundsAllowedRef.current = ambientSoundsAllowed;
 
+  /* The sender of a reaction, throw or show-cards broadcast is the account id
+     only at a table the engine has declared not anonymous (2026-12-08). */
+  useEffect(() => {
+    if (!tableId) return;
+    roomService.setTableAnonymity(tableId, tableAnonymity);
+    return () => roomService.setTableAnonymity(tableId, null);
+  }, [tableId, tableAnonymity]);
+
   // Join/leave multiplayer room
   useEffect(() => {
     if (!tableId || !userId) return;
@@ -24896,7 +24910,8 @@ function LiveTablePage({
       const engineAuthoritative = engineSnapArrivedRef.current;
 
       presence.players.forEach((p) => {
-        if (p.seatNumber !== undefined) {
+        // An entry with no identity (an anonymous or not-yet-known table) seeds nothing.
+        if (p.seatNumber !== undefined && p.userId) {
           const seatIdx = p.seatNumber - 1;
           if (seatIdx >= 0 && seatIdx < updatedPlayers.length) {
             const existing = updatedPlayers[seatIdx];
@@ -24911,7 +24926,7 @@ function LiveTablePage({
             if (!existing || existing.id !== p.userId) {
               updatedPlayers[seatIdx] = {
                 id: p.userId,
-                name: p.username,
+                name: p.username || '',
                 // FIX: Preserve existing avatar from DB — don't overwrite with empty presence avatar
                 avatar:
                   p.avatar || existing?.avatar || (p.userId === userId ? heroAvatarUrl : '') || '',

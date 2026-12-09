@@ -54,8 +54,22 @@ export interface PlayerPresence {
 // ROOM SERVICE
 // ═══════════════════════════════════════════════════════════════════════════════
 
+/**
+ * The `sender` a browser puts on a table broadcast when it may not say who it
+ * is (2026-12-08). `table:<id>` is a public Realtime channel; at an anonymous
+ * table (`tables.is_anonymous`) the account id in `sender` named the seat to
+ * anyone listening. The receiver resolves a sender only against the seat ids
+ * the engine gave it, which at an anonymous table are aliases, so a real id
+ * never resolved there anyway: this value resolves the same way (no seat) and
+ * says nothing. Horses send their gestures from the engine through the same
+ * wire; see docs/changelog/2026-12-08-anonymous-tables-sessions-and-channels.md.
+ */
+export const ANONYMOUS_SENDER = 'anonymous';
+
 class RoomService {
   private channels: Map<string, RealtimeChannel> = new Map();
+  /** false: the engine said the table is not anonymous. Anything else: no identity on the wire. */
+  private anonymity: Map<string, boolean | null> = new Map();
   private presenceState: Map<string, Map<string, PlayerPresence>> = new Map();
   private messageHandlers: Map<string, ((msg: RoomMessage) => void)[]> = new Map();
 
@@ -111,6 +125,17 @@ class RoomService {
     this.presenceState.delete(tableId);
   }
 
+  /** Record the engine's word on whether a table is anonymous (null: not known yet). */
+  setTableAnonymity(tableId: string, anonymity: boolean | null): void {
+    if (anonymity === null) this.anonymity.delete(tableId);
+    else this.anonymity.set(tableId, anonymity);
+  }
+
+  /** The sender to put on the wire: the account id only at a table known not to be anonymous. */
+  wireSender(tableId: string, senderId: string): string {
+    return this.anonymity.get(tableId) === false ? senderId : ANONYMOUS_SENDER;
+  }
+
   /**
    * Leave a table room
    */
@@ -120,6 +145,7 @@ class RoomService {
     this.channels.delete(tableId);
     this.presenceState.delete(tableId);
     this.messageHandlers.delete(tableId);
+    this.anonymity.delete(tableId);
   }
 
   // ─────────────────────────────────────────────────────────────────────────────
@@ -159,7 +185,7 @@ class RoomService {
     await this.broadcast(tableId, {
       type: 'PLAYER_ACTION',
       payload: { seat, action, amount },
-      sender,
+      sender: this.wireSender(tableId, sender),
     });
   }
 
@@ -202,7 +228,7 @@ class RoomService {
     await this.broadcast(tableId, {
       type: 'CHAT',
       payload: { message, ...(throwId ? { throwId } : {}) },
-      sender: senderId,
+      sender: this.wireSender(tableId, senderId),
     });
   }
 

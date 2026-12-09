@@ -80,9 +80,9 @@ export const SpectatorBadge: React.FC<SpectatorBadgeProps> = ({ observers, class
           >
             Spectators
           </div>
-          {observers.map((obs) => (
+          {observers.map((obs, index) => (
             <div
-              key={obs.userId}
+              key={obs.userId ?? 'spectator-' + index}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -97,7 +97,7 @@ export const SpectatorBadge: React.FC<SpectatorBadgeProps> = ({ observers, class
                   loading="lazy"
                   decoding="async"
                   src={obs.avatar}
-                  alt={obs.username}
+                  alt={obs.username ?? 'Spectator'}
                   style={{
                     width: '24px',
                     height: '24px',
@@ -118,10 +118,10 @@ export const SpectatorBadge: React.FC<SpectatorBadgeProps> = ({ observers, class
                     fontSize: '12px',
                   }}
                 >
-                  {obs.username.charAt(0).toUpperCase()}
+                  {(obs.username ?? 'S').charAt(0).toUpperCase()}
                 </div>
               )}
-              <span>{obs.username}</span>
+              <span>{obs.username ?? 'Spectator'}</span>
             </div>
           ))}
         </div>
