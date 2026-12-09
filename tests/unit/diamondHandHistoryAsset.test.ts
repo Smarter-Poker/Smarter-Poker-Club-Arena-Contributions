@@ -44,11 +44,11 @@ vi.mock('../../src/lib/supabase', () => ({
       const chain: any = {
         select: (selection: string) => {
           if (table === 'tables') fixture.tableSelect = selection;
-          if (table === 'hand_history') fixture.handSelect = selection;
+          if (table === 'hand_history_for_viewer') fixture.handSelect = selection;
           return chain;
         },
         eq: (column: string, value: unknown) => {
-          if (table === 'hand_history') fixture.filters.push([column, value]);
+          if (table === 'hand_history_for_viewer') fixture.filters.push([column, value]);
           return chain;
         },
         in: () => chain,
@@ -56,7 +56,10 @@ vi.mock('../../src/lib/supabase', () => ({
         order: () => chain,
         range: () => chain,
         limit: () => chain,
-        maybeSingle: async () => ({ data: table === 'hand_history' ? rawHand : null, error: null }),
+        maybeSingle: async () => ({
+          data: table === 'hand_history_for_viewer' ? rawHand : null,
+          error: null,
+        }),
         then: (resolve: (value: unknown) => void) => resolve({ data, error: null }),
       };
       return chain;

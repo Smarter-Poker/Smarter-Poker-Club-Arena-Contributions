@@ -17,6 +17,7 @@ import { reportError } from '../utils/errorReporter';
 import { roomService } from './RoomService';
 import GameServerAPI from './GameServerAPI';
 import { NATIVE_RESUME_EVENT } from '../lib/nativeResume';
+import { randomPresenceKey } from '../lib/presenceKey';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -108,7 +109,7 @@ export class TableWebSocket {
   /** false: the engine said this table is not anonymous. true or null: publish no identity. */
   private anonymity: boolean | null;
   /** Random per connection; never the account id (2026-12-08). */
-  private readonly presenceKey: string = TableWebSocket.newPresenceKey();
+  private readonly presenceKey: string = randomPresenceKey('viewer');
   private presenceSeat: number | undefined = undefined;
   private presenceStatus: PlayerPresence['status'] = 'watching';
 
@@ -146,12 +147,6 @@ export class TableWebSocket {
     this.username = username;
     this.anonymity = anonymity;
     this.attachWakeListeners();
-  }
-
-  private static newPresenceKey(): string {
-    const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-    if (c && typeof c.randomUUID === 'function') return 'viewer-' + c.randomUUID();
-    return 'viewer-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
   }
 
   /** True only when the engine has said this table is not anonymous. */

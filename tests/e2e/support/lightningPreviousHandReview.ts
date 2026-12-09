@@ -19,7 +19,7 @@ export async function verifyLightningPreviousHandReview(
   let archiveReads = 0;
   const recentRoute = '**/rpc/fn_lightning_recent_hands';
   const historyRoute = (url: URL) =>
-    url.pathname.endsWith('/hand_history') &&
+    url.pathname.endsWith('/hand_history_for_viewer') &&
     url.searchParams.get('id')?.replaceAll('"', '') === 'in.(' + archiveId + ')';
   await page.route(recentRoute, async (route) => {
     expect(route.request().postDataJSON()).toEqual({ p_pool_session_id: room, p_limit: 50 });

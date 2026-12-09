@@ -18,6 +18,8 @@
  *   20261208201517  session liveness asks auth.sessions (ordinary)
  *   20261208201521  fn_club_tournament_stats EXECUTE withdrawn from anon (grants)
  *   20261208204131  realtime policies for table voice and club presence (ordinary)
+ *   client: Club Arena reads hand_history_for_viewer; voice and club
+ *                   presence open private channels; presence keys are random
  *
  * Behaviour is proved against a real PostgreSQL by
  * tests/sql/anonymous-tables-2026-12-08/run.sh (restricted callers refused
@@ -196,5 +198,48 @@ describe('table voice and club presence are private channels (20261208204131)', 
       expect(squash(code(read(f))), f).not.toMatch(
         /DROP POLICY (IF EXISTS )?"(seated players use table voice|seated players signal table voice|club members see club presence|club members share club presence)" ON realtime\.messages/
       );
+  });
+});
+
+describe('the client reads stored hands through the aliasing view', () => {
+  /* Every browser read of a stored hand goes through hand_history_for_viewer
+     (20261208201041). A direct read of hand_history would return an ordinary
+     hand and silently drop an anonymous one once 20261208201147 installs. */
+  function sources(dir: string): string[] {
+    const out: string[] = [];
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const p = resolve(dir, entry.name);
+      if (entry.isDirectory()) out.push(...sources(p));
+      else if (/\.(ts|tsx)$/.test(entry.name) && !/\.test\./.test(entry.name)) out.push(p);
+    }
+    return out;
+  }
+  it('no client source reads public.hand_history directly', () => {
+    const offenders = sources(resolve(process.cwd(), 'src')).filter((f) =>
+      /\.from\(\s*['"`]hand_history['"`]\s*\)/.test(readFileSync(f, 'utf8'))
+    );
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe('the browser opens voice and club presence privately and keys presence on a random token', () => {
+  const src = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf8');
+  it('the browser opens both as private channels', () => {
+    expect(src('src/services/VoiceSignalService.ts')).toMatch(
+      /channel\(VOICE_CHANNEL_PREFIX \+ this\.tableId, \{\s*config: \{[\s\S]{0,400}?private: true,/
+    );
+    expect(src('src/services/PresenceService.ts')).toContain(
+      "...(channelName.startsWith('club:') ? { private: true } : {}),"
+    );
+  });
+  it('public table channels key presence on a random token, never an account id', () => {
+    expect(src('src/services/TableWebSocket.ts')).toContain('presence: { key: this.presenceKey }');
+    expect(src('src/services/TableWebSocket.ts')).toContain("randomPresenceKey('viewer')");
+    expect(src('src/components/table/RealTimeResultPanel.tsx')).toContain(
+      "const key = randomPresenceKey('observer');"
+    );
+    expect(src('src/components/table/RealTimeResultPanel.tsx')).not.toMatch(
+      /presence: \{ key: uid \}/
+    );
   });
 });

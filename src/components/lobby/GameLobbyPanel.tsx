@@ -462,8 +462,12 @@ export default function GameLobbyPanel(props: GameLobbyPanelProps) {
   //    entry.players so a realtime seat change refreshes the map without
   //    refetching the waitlist or the average pot. Read-only enrichment:
   //    nothing below ever depends on it. ──
+  /* No seat map at an anonymous table (2026-12-08): it drew each seated
+     player's picture, which says who the seat is, and the database now
+     returns another seat's row there only to the club's staff. */
+  const seatMapAnonymous = entry.rules.some((rule) => rule.key === 'anonymous');
   useEffect(() => {
-    if (!isCash || entry.capacity <= 0) {
+    if (!isCash || entry.capacity <= 0 || seatMapAnonymous) {
       setSeatMap(null);
       return;
     }
@@ -513,7 +517,7 @@ export default function GameLobbyPanel(props: GameLobbyPanelProps) {
       cancelled = true;
       stop();
     };
-  }, [entry.id, isCash, entry.capacity, entry.players]);
+  }, [entry.id, isCash, entry.capacity, entry.players, seatMapAnonymous]);
 
   // ── THE TICK FOR STAFF (Dan 2026-09-05). Staff only, must-move games only:
   //    the controller's last pass, read straight off cash_games (its columns;

@@ -373,9 +373,14 @@ describe("the viewer's note post-it in the game drawer (2026-12-02)", () => {
       is_anonymous: true,
     });
     expect(anonymous.rules.some((rule) => rule.key === 'anonymous')).toBe(true);
+    mocks.seats.mockClear();
     render(drawer(false, false, anonymous));
     await screen.findByText('Noted Member');
-    await waitFor(() => expect(document.querySelectorAll('.glp__seat.is-taken')).toHaveLength(3));
     expect(screen.queryByTestId('player-note-marker')).toBeNull();
+    /* 2026-12-08: no seat map at all at an anonymous table. It drew each
+       seated player's picture, and table_seats is not read for it. */
+    expect(screen.queryByText('Seat Map')).toBeNull();
+    expect(document.querySelectorAll('.glp__seat')).toHaveLength(0);
+    expect(mocks.seats).not.toHaveBeenCalled();
   });
 });

@@ -953,6 +953,10 @@ export class TableVoiceSession {
       try {
         channel = supabase.channel(VOICE_CHANNEL_PREFIX + this.tableId, {
           config: {
+            // Private (2026-12-08): the database admits only a seated, unsilenced
+            // player at this cash table (fn_ca_realtime_voice_member), so nobody
+            // else can list the room, read connection details or inject frames.
+            private: true,
             // Keyed on the user id so presence IS the peer roster, and so a
             // player with the table open twice does not appear as two peers.
             presence: { key: this.userId },

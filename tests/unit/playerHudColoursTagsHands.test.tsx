@@ -314,7 +314,7 @@ describe('Hands Vs You', () => {
     vi.spyOn(handHistoryService as never, 'mapPlayerHandRows').mockResolvedValue(mapped as never);
     const hands = await handHistoryService.getHandsTogether(VIEWER_ID, OPPONENT_ID);
     expect(hands.map((h) => h.id)).toEqual(['kept']);
-    expect(supabase.from).toHaveBeenCalledWith('hand_history');
+    expect(supabase.from).toHaveBeenCalledWith('hand_history_for_viewer');
     expect(chain.contains).toHaveBeenCalledWith(
       'players',
       JSON.stringify([{ userId: VIEWER_ID }, { userId: OPPONENT_ID }])

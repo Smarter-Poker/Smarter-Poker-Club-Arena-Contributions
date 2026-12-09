@@ -344,7 +344,7 @@ describe('Tournament archive read identity', () => {
     mocks.query.mockImplementation((table) =>
       table === 'tournaments'
         ? success([tournament('A')])
-        : table === 'hand_history' && refused
+        : table === 'hand_history_for_viewer' && refused
           ? { data: null, error: { message: 'offline' } }
           : success([])
     );
@@ -375,7 +375,7 @@ describe('Tournament archive read identity', () => {
     mocks.query.mockImplementation((table, args) =>
       table === 'tournaments'
         ? success([tournament('A'), tournament('B')])
-        : table === 'hand_history'
+        : table === 'hand_history_for_viewer'
           ? args.tournament_id === 'A'
             ? old.promise
             : success([hand(202)])
@@ -567,7 +567,7 @@ describe('archive read completion and selection ownership', () => {
     mocks.query.mockImplementation((table) =>
       table === 'tournaments'
         ? success([tournament('A')])
-        : table === 'hand_history' && !retry
+        : table === 'hand_history_for_viewer' && !retry
           ? pending.promise
           : success([])
     );
@@ -578,7 +578,7 @@ describe('archive read completion and selection ownership', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Hand History (0)' }));
     await act(async () => vi.advanceTimersByTimeAsync(12_000));
     expect(screen.getByText('Could Not Load These Hands. Please Retry.')).toBeTruthy();
-    const call = mocks.query.mock.calls.find(([table]) => table === 'hand_history')!;
+    const call = mocks.query.mock.calls.find(([table]) => table === 'hand_history_for_viewer')!;
     expect((call[1].abortSignal as AbortSignal).aborted).toBe(true);
     await act(async () => pending.resolve(success([])));
     expect(screen.getByText('Could Not Load These Hands. Please Retry.')).toBeTruthy();

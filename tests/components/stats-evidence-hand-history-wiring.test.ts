@@ -15,7 +15,7 @@ describe('Stats evidence hand-history destination wiring', () => {
       'handHistoryService.getHandsByIds(page.hands.map((hand) => hand.hand_id))'
     );
     expect(page).toMatch(/useStatsEvidence\s*\?\s*rows/);
-    expect(service).toContain(".from('hand_history')");
+    expect(service).toContain(".from('hand_history_for_viewer')");
     expect(service).toContain(".in('id', ids)");
     expect(service).toContain('return ids.flatMap');
   });

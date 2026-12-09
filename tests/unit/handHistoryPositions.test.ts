@@ -51,14 +51,14 @@ describe('hand history reads the real button', () => {
     expect(seedEnd).toBeGreaterThan(seedStart);
     const seedSource = SRC.slice(seedStart, seedEnd);
     expect(
-      [...seedSource.matchAll(/from\('hand_history'\)\s*\.select\(([^)]*)\)/g)].map((m) =>
-        m[1].trim()
+      [...seedSource.matchAll(/from\('hand_history_for_viewer'\)\s*\.select\(([^)]*)\)/g)].map(
+        (m) => m[1].trim()
       )
     ).toEqual(["'id, hand_number'"]);
     const payloadSource = SRC.slice(0, seedStart) + SRC.slice(seedEnd);
-    const reads = [...payloadSource.matchAll(/from\('hand_history'\)\s*\.select\(([^)]*)\)/g)].map(
-      (m) => m[1].trim()
-    );
+    const reads = [
+      ...payloadSource.matchAll(/from\('hand_history_for_viewer'\)\s*\.select\(([^)]*)\)/g),
+    ].map((m) => m[1].trim());
     expect(reads.length).toBeGreaterThan(0);
     /**
      * ONE COLUMN LIST, AND AN EMBED MAY BE ADDED TO IT (2026-09-20).

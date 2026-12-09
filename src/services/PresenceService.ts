@@ -74,6 +74,9 @@ class PresenceServiceClass {
     const channel = supabase.channel(channelName, {
       config: {
         presence: { key: userId },
+        // Club presence is private (2026-12-08): only the club's members see
+        // who of them is online (fn_ca_realtime_club_member).
+        ...(channelName.startsWith('club:') ? { private: true } : {}),
       },
     });
 

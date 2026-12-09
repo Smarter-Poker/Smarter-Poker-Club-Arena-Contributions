@@ -383,7 +383,7 @@ class HandHistoryServiceClass {
     opts: { throwOnPrivateError?: boolean; includeObserved?: boolean } = {}
   ): Promise<HandRecord | null> {
     const result = await supabase
-      .from('hand_history')
+      .from('hand_history_for_viewer')
       .select(HAND_HISTORY_COLUMNS)
       .eq('id', handId)
       .maybeSingle();
@@ -433,7 +433,7 @@ class HandHistoryServiceClass {
     const ids = [...new Set(handIds.map((id) => id.trim()).filter(Boolean))].slice(0, 100);
     if (ids.length === 0) return [];
     const { data, error } = await supabase
-      .from('hand_history')
+      .from('hand_history_for_viewer')
       .select(HAND_HISTORY_COLUMNS)
       .in('id', ids)
       .limit(ids.length);
@@ -663,7 +663,7 @@ class HandHistoryServiceClass {
         ? await this.archiveHandNumberFloor(userId, offset + limit, containmentJson, opts.gameMode)
         : null;
     let query = supabase
-      .from('hand_history')
+      .from('hand_history_for_viewer')
       .select(HAND_HISTORY_COLUMNS)
       .contains('players', containmentJson);
     if (floor !== null)
@@ -716,7 +716,7 @@ class HandHistoryServiceClass {
     if (readLocalSession({ allowExpired: true })?.userId !== viewerId) return [];
     const both = JSON.stringify([{ userId: viewerId }, { userId: opponentId }]);
     const { data, error } = await supabase
-      .from('hand_history')
+      .from('hand_history_for_viewer')
       .select(HAND_HISTORY_COLUMNS)
       .contains('players', both)
       .order('hand_number', { ascending: false })
@@ -795,7 +795,7 @@ class HandHistoryServiceClass {
       for (let start = 0; start < ids.length; start += chunkSize) {
         const chunk = ids.slice(start, start + chunkSize);
         let retainedQuery = supabase
-          .from('hand_history')
+          .from('hand_history_for_viewer')
           .select('id, hand_number')
           .in('id', chunk)
           .contains('players', containmentJson)

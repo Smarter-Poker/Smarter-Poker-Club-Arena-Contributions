@@ -60,7 +60,7 @@ export async function refreshCashStats(): Promise<CashEngineStats> {
   try {
     const [tablesRes, handsRes] = await Promise.all([
       supabase.from('tables').select('id', { count: 'exact', head: true }).eq('status', 'active'),
-      supabase.from('hand_history').select('id', { count: 'exact', head: true }),
+      supabase.from('hand_history_for_viewer').select('id', { count: 'exact', head: true }),
     ]);
     if (tablesRes.error || handsRes.error) {
       const failure = tablesRes.error ?? handsRes.error;

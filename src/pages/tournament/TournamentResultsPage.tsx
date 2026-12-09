@@ -592,7 +592,7 @@ export default function TournamentResultsPage() {
       const { data, error: handsErr } = await runWithRequestDeadline(
         (signal) =>
           supabase
-            .from('hand_history')
+            .from('hand_history_for_viewer')
             .select(
               'id, hand_number, small_blind, big_blind, pot_size, game_variant, community_cards, winners, players, created_at'
             )

@@ -32,7 +32,8 @@ vi.mock('../../src/lib/supabase', () => ({
       query.then = (done: (result: any) => unknown) => {
         if (table === 'ca_hand_facts')
           return Promise.resolve({ data: state.facts, error: null }).then(done);
-        if (table !== 'hand_history') return Promise.resolve({ data: [], error: null }).then(done);
+        if (table !== 'hand_history_for_viewer')
+          return Promise.resolve({ data: [], error: null }).then(done);
         let data = [...state.rows];
         for (const [method, column, value] of read.calls) {
           if (method === 'in') data = data.filter((row) => column && value.includes(row[column]));
@@ -115,11 +116,9 @@ describe('Previous Hand reads a Lightning pool session, not a physical table', (
     const deal = { id: 'engine-a', number: 30 };
     const read = () => handHistoryService.getPreviousLightningHand(HERO, POOL, deal);
     await expect(read()).resolves.toMatchObject({ state: 'ready', hand: { id: A } });
-    expect(state.reads.find((entry) => entry.table === 'hand_history')?.calls).toContainEqual([
-      'in',
-      'id',
-      [A],
-    ]);
+    expect(
+      state.reads.find((entry) => entry.table === 'hand_history_for_viewer')?.calls
+    ).toContainEqual(['in', 'id', [A]]);
     state.rpc.mockResolvedValue({
       data: [{ hand_id: 'engine-b', hand_number: 20, hand_history_id: B }],
       error: null,
@@ -147,7 +146,7 @@ describe('Previous Hand reads a Lightning pool session, not a physical table', (
       p_limit: 50,
       p_pool_session_id: POOL,
     });
-    const history = state.reads.find((read) => read.table === 'hand_history')!;
+    const history = state.reads.find((read) => read.table === 'hand_history_for_viewer')!;
     expect(history.calls).toContainEqual(['in', 'id', [A, B]]);
     expect(history.calls.some((call) => call[0] === 'eq' && call[1] === 'table_id')).toBe(false);
     expect(hands[0].players.find((player) => player.user_id === HERO)?.private_hole_cards).toEqual(
@@ -239,11 +238,9 @@ describe('Previous Hand reads a Lightning pool session, not a physical table', (
       )
     ).toEqual([A]);
     expect(state.rpc).not.toHaveBeenCalled();
-    expect(state.reads.find((read) => read.table === 'hand_history')?.calls).toContainEqual([
-      'eq',
-      'table_id',
-      'physical-a',
-    ]);
+    expect(
+      state.reads.find((read) => read.table === 'hand_history_for_viewer')?.calls
+    ).toContainEqual(['eq', 'table_id', 'physical-a']);
   });
 
   it('reaches an older bomb beyond fifty owned hands without shifting when a new hand arrives', async () => {
@@ -273,7 +270,7 @@ describe('Previous Hand reads a Lightning pool session, not a physical table', (
     });
     expect(older.map((hand) => hand.id)).toEqual([bomb.id]);
     expect(older[0].bomb_pot).toEqual(bomb.bomb_pot);
-    const query = state.reads.find((read) => read.table === 'hand_history')!.calls;
+    const query = state.reads.find((read) => read.table === 'hand_history_for_viewer')!.calls;
     expect(query).toContainEqual(['contains', 'players', JSON.stringify([{ userId: HERO }])]);
     expect(query).toContainEqual(['eq', 'table_id', 'physical-a']);
     expect(query).toContainEqual(['lt', 'hand_number', 51]);
@@ -296,7 +293,7 @@ describe('Previous Hand reads a Lightning pool session, not a physical table', (
       ).toEqual([A]);
       expect(
         state.reads
-          .find((read) => read.table === 'hand_history')!
+          .find((read) => read.table === 'hand_history_for_viewer')!
           .calls.some((call) => call[0] === 'lt')
       ).toBe(false);
     }
@@ -310,7 +307,7 @@ describe('Previous Hand reads a Lightning pool session, not a physical table', (
       offset: 1,
     });
     expect(hands.map((hand) => hand.id)).toEqual([OTHER]);
-    const calls = state.reads.find((read) => read.table === 'hand_history')!.calls;
+    const calls = state.reads.find((read) => read.table === 'hand_history_for_viewer')!.calls;
     expect(calls.findIndex((call) => call[0] === 'lt')).toBeLessThan(
       calls.findIndex((call) => call[0] === 'range')
     );

@@ -92,8 +92,12 @@ class FakeHub {
     return t;
   }
 
+  /** The config each topic was opened with (2026-12-08: private is asserted). */
+  configs = new Map<string, unknown>();
+
   channel(topic: string, opts?: { config?: { presence?: { key?: string } } }) {
     const key = opts?.config?.presence?.key ?? '';
+    this.configs.set(topic, opts?.config);
     const ch = new FakeChannel(this, topic, key);
     this.topicOf(topic).channels.push(ch);
     return ch;
@@ -392,6 +396,13 @@ describe('exactly one side of every pair sends the offer', () => {
     // TableWebSocket owns `table:<id>` and re-creates it on every reconnect.
     // Voice must not be attached to a lifetime it cannot see.
     expect(hub.topics.has('table:table-9')).toBe(false);
+    session.destroy();
+  });
+
+  it('opens the voice topic as a private channel the database admits only seated players to', async () => {
+    const session = new TableVoiceSession('table-9', 'user-1');
+    await session.join();
+    expect(hub.configs.get(`${VOICE_CHANNEL_PREFIX}table-9`)).toMatchObject({ private: true });
     session.destroy();
   });
 });

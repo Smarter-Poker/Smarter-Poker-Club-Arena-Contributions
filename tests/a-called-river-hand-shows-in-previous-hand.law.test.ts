@@ -44,7 +44,7 @@ vi.mock('../src/lib/supabase', () => {
           if (prop === 'maybeSingle')
             return () =>
               Promise.resolve(
-                table === 'hand_history'
+                table === 'hand_history_for_viewer'
                   ? { data: mocks.row, error: null }
                   : { data: null, error: null }
               );

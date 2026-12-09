@@ -104,7 +104,7 @@ export function supabaseAnswering(reads: {
   selects?: Record<string, string[]>;
 }) {
   const answerFor = (relation: string): { data: unknown; error: unknown } => {
-    if (relation === 'hand_history') return { data: [reads.hand()], error: null };
+    if (relation === 'hand_history_for_viewer') return { data: [reads.hand()], error: null };
     if (relation === 'profiles') return { data: profileRows(), error: null };
     if (relation === 'tables') return reads.tables();
     return { data: [], error: null };

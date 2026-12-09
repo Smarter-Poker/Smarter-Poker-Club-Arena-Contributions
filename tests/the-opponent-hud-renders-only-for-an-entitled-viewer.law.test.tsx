@@ -213,7 +213,7 @@ describe('the Smarter HUD says nothing about who a seat is', () => {
     const together = read('src/services/HandHistoryService.ts');
     const method = together.slice(together.indexOf('async getHandsTogether('));
     const body = method.slice(0, method.indexOf('\n  }\n') + 4);
-    expect(body).toMatch(/\.from\('hand_history'\)/);
+    expect(body).toMatch(/\.from\('hand_history_for_viewer'\)/);
     expect(body).toMatch(/mapPlayerHandRows/);
     expect(body).toMatch(/anonymous_table/);
     expect(body).not.toMatch(/service_role|\.rpc\(/);

@@ -249,7 +249,7 @@ beforeEach(() => {
       if (args.tournament_id === 'mtt-diamond') return { data: DIAMOND_STANDINGS, error: null };
       return { data: [], error: null };
     }
-    if (table === 'hand_history') return { data: HANDS, error: null };
+    if (table === 'hand_history_for_viewer') return { data: HANDS, error: null };
     return { data: [], error: null };
   });
   mocks.rpc.mockResolvedValue({

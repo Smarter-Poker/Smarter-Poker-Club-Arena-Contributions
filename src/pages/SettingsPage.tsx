@@ -676,7 +676,7 @@ export default function SettingsPage() {
         // .eq('player_id', user.id) returned an error/empty for every export.
         // Players live in the JSONB players array — use contains().
         supabase
-          .from('hand_history')
+          .from('hand_history_for_viewer')
           .select(
             'id, hand_number, game_variant, small_blind, big_blind, pot_size, community_cards, winners, players, created_at'
           )

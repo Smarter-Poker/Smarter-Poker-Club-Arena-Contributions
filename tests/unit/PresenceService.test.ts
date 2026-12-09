@@ -163,4 +163,14 @@ describe('PresenceService', () => {
     expect(channel!.untrack).toHaveBeenCalledOnce();
     expect(supabase.removeChannel).toHaveBeenCalledWith(channel);
   });
+
+  describe('club presence is a private channel (2026-12-08)', () => {
+    it('opens club:<id> with private: true so only members see who is online', async () => {
+      await presenceService.joinClub('club-private', 'user-1');
+      const call = vi
+        .mocked(supabase.channel)
+        .mock.calls.find(([topic]) => topic === 'club:club-private');
+      expect(call?.[1]).toMatchObject({ config: { private: true } });
+    });
+  });
 });

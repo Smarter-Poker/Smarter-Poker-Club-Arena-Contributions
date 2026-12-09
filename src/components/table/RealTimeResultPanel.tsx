@@ -44,6 +44,7 @@ import { supabase } from '../../lib/supabase';
 import { readLocalSession } from '../../lib/authUtils';
 import { getLightningPoolSession } from '../../lightning/lightningSession';
 import { reportError } from '../../utils/errorReporter';
+import { randomPresenceKey } from '../../lib/presenceKey';
 import { sessionStatsService, type SessionStats } from '../../services/SessionStatsService';
 import { useMasterBusSubscription } from '../../hooks/useMasterBusSubscription';
 import { useSessionHandStats } from '../../hooks/useSessionHandStats';
@@ -277,14 +278,18 @@ export default function RealTimeResultPanel({
         // value, no network, no hang when GoTrue is slow.
         const uid = readLocalSession()?.userId;
         if (!uid || cancelled) return;
+        /* A random key, never the account id (2026-12-08): this channel is
+           public, and an account id here named every watcher of the table to
+           anyone holding its id, anonymous tables included. */
+        const key = randomPresenceKey('observer');
         const ch = supabase.channel(`table-observers-${tableId}`, {
-          config: { presence: { key: uid } },
+          config: { presence: { key } },
         });
         ch.on('presence', { event: 'sync' }, () => {
           if (cancelled) return;
           const state = ch.presenceState() as Record<string, Array<{ name?: string }>>;
           const list = Object.entries(state)
-            .filter(([id]) => id !== uid)
+            .filter(([id]) => id !== key)
             .map(([id, metas]) => ({ id, name: metas?.[0]?.name || 'Observer' }));
           setObservers(list);
         });

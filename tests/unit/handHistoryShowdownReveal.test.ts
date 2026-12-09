@@ -90,10 +90,13 @@ vi.mock('../../src/lib/supabase', () => {
       get: (_target, prop) => {
         if (prop === 'maybeSingle' || prop === 'single')
           return () =>
-            Promise.resolve({ data: table === 'hand_history' ? ROW : null, error: null });
+            Promise.resolve({
+              data: table === 'hand_history_for_viewer' ? ROW : null,
+              error: null,
+            });
         if (prop === 'then')
           return (resolve: (v: unknown) => void) =>
-            resolve({ data: table === 'hand_history' ? [ROW] : [], error: null });
+            resolve({ data: table === 'hand_history_for_viewer' ? [ROW] : [], error: null });
         return () => new Proxy({}, handler);
       },
     };

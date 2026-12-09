@@ -161,7 +161,7 @@ export function StatsExport({ clubId, isOpen, onClose }: StatsExportProps) {
   const fetchOwnHands = async (): Promise<any[]> => {
     if (!user?.id) throw new Error('not signed in');
     let query = supabase
-      .from('hand_history')
+      .from('hand_history_for_viewer')
       .select('*')
       .contains('players', JSON.stringify([{ userId: user.id }]));
 

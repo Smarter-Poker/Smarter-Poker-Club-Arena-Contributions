@@ -390,7 +390,7 @@ class TableService {
     // 2026-11-11: windowed to the lobby day (lobbyDayStart, 04:00 Chicago).
     // Unwindowed, an idle game printed the average of hands from weeks ago
     // ("Avg Pot 135" on a game with nobody playing).
-    let query = supabase.from('hand_history').select('pot_size').eq('table_id', tableId);
+    let query = supabase.from('hand_history_for_viewer').select('pot_size').eq('table_id', tableId);
     if (since) query = query.gte('created_at', since.toISOString());
     const { data, error } = await query.order('created_at', { ascending: false }).limit(100);
 
@@ -624,7 +624,7 @@ class TableService {
         .eq('table_id', tableId)
         .limit(QUERY_LIMITS.AGGREGATE),
       supabase
-        .from('hand_history')
+        .from('hand_history_for_viewer')
         .select('id', { count: 'exact', head: true })
         .eq('table_id', tableId),
     ]);
