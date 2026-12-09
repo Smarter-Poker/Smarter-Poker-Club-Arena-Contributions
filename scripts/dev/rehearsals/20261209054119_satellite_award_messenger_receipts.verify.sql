@@ -34,8 +34,8 @@ BEGIN
     INSERT INTO public.profiles(id,username,display_name) VALUES(uid,'test'||left(uid::text,8),'Test Profile');
   END LOOP;
   INSERT INTO public.invoice_reminder_settings(id,system_sender_id) VALUES(true,v_sender);
-  INSERT INTO public.tournaments(id,name,buy_in_amount,buy_in_fee,start_time,variant,satellite_target_id)
-    VALUES(target,'Rehearsal Main',25,0,now(),'freezeout',NULL),(sat,'Rehearsal Satellite',2,0,now(),'satellite',target);
+  INSERT INTO public.tournaments(id,name,buy_in_amount,buy_in_fee,start_time,variant,satellite_target_id,ban_chat,max_players)
+    VALUES(target,'Rehearsal Main',25,0,now(),'freezeout',NULL,false,9),(sat,'Rehearsal Satellite',2,0,now(),'satellite',target,false,9);
   -- A malformed private thread that includes a third person must never receive a payout DM.
   INSERT INTO public.social_conversations(is_group,is_request) VALUES(false,false) RETURNING id INTO invalid_thread;
   INSERT INTO public.social_conversation_participants(conversation_id,user_id)
