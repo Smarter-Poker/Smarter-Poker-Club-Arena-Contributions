@@ -49,7 +49,8 @@
  * river bluffs. See THE LINE below.
  */
 import tables from './HorseOmahaV38PeopleFoldTables.json' with { type: 'json' };
-import riverTables from './HorseOmahaPeopleFoldTables.json' with { type: 'json' };
+// omahaPeopleTablesArePerPlayer: the table comes through the one door (the per-player one inside the option's frame)
+import { omahaPeopleFoldCells } from './HorseOmahaPeopleTables.js';
 import { OMAHA_STRONG_HAND_CHECK_FOLD_PRIOR_OPPS } from './HorseOmahaStrongHandCheck.js';
 import { OMAHA_FLOP_BET_PERSON_FOLD_FIT } from './HorseOmahaFlopBetMeasuredFoldShare.js';
 import { omahaFoldMultiplierOnPeople, omahaPeopleFoldMultiplier } from './HorseOmahaPeopleFold.js';
@@ -419,8 +420,10 @@ export const OMAHA_LINE_RIVER_REALIZATION_N = {
   plo4: { agg: 225, chk: 168 },
   plo5: { agg: 312, chk: 312 },
 } as const;
-const RT = riverTables as unknown as {
-  cells: Record<string, { n: number; fold: number; raise?: number }>;
+const RT = {
+  get cells(): Readonly<Record<string, { n: number; fold: number; raise?: number }>> {
+    return omahaPeopleFoldCells();
+  },
 };
 const recOpps = (r: { small: FoldRec; big: FoldRec } | null): number =>
   r

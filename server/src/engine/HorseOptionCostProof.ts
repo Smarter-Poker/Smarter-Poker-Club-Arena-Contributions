@@ -84,6 +84,9 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   // the recent own record both ways (2026-12-08): six cells read, one band, one people-prior share and at most ONE
   // re-run of the served price, only where the band excludes his whole-record ratio
   omahaFacingBetOwnRecordPricesBothWays: 'engine/anOmahaOwnRecordBothWaysIsFast.law.test.ts',
+  // his last shown bets' posterior (2026-12-08, version 2): six cells and at most 40 ring bets read, two fixed-step
+  // Gamma quantiles, one people-prior share and at most ONE re-run of the served price, only where an edge is past 1
+  omahaFacingBetOwnRecordPosteriorPrices: 'engine/anOmahaOwnRecordPosteriorIsFast.law.test.ts',
   // the priced flop pressure cap: one sampled flop count where the V40 cap prices a weak made hand (2026-11-26)
   omahaFlopPressureCapIsPriced: 'engine/anOmahaFlopPressureCapPriceIsFast.law.test.ts',
   // the people-priced bare-overpair continuation (2026-11-27): one sampled flop count (the flop pressure cap's own,
@@ -98,13 +101,22 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   // the re-raised pot's turn cell (2026-12-01): one preflop scan, one cell and one record read, and one more verdict
   // count only where the served verdict folds a re-raised pot's turn bet
   omahaTurnBetPriorIsPotTypeSplit: 'engine/anOmahaTurnPotPriorIsFast.law.test.ts',
+  // the per-player people tables (2026-12-08): the same reads through one door, one frame per decision; with telemetry
+  // armed, one counterfactual decide with the option off for the per-hand receipt
+  omahaPeopleTablesArePerPlayer: 'engine/theOmahaPeopleTablesPerPlayerAreFast.law.test.ts',
   // 2026-12-05 lead-15 FIND15: the token-price equity at 3x budget on a node-keyed stream
   omahaCheapCallEquityIsNodeKeyed: 'engine/aCheapCallEquityIsNodeKeyed.law.test.ts',
+  // 2026-12-08 plo6-bluff: the PLO6 postflop decision at the measured equity depth 2.5x (on against off, same node)
+  plo6EquityBudgetIsMeasured: 'engine/aPlo6EquityBudgetIsMeasured.law.test.ts',
   // the record's own-cell reference (2026-12-03): one population-row cell read beside the record cell already read
   omahaRecordReadsItsOwnCell: 'engine/anOmahaRecordOwnCellIsFast.law.test.ts',
+  // 2026-12-08 plo6-facing (Evidence NOT MET, cost bar H failed): a regression guard on the five changed real nodes
+  plo6FacingBetIsLinePriced: 'engine/aPlo6FacingBetIsPricedAgainstTheLine.law.test.ts',
   // the people-priced flop facing-bet equity (2026-11-28): one scope check and a scan of the flop actions on the
   // number the priced flop pressure cap has already computed
   omahaFlopFacingBetEquityIsPeoplePriced: 'engine/anOmahaFlopPeoplePricedEquityIsFast.law.test.ts',
+  // 2026-12-08 plo6-bluff: the PLO6 heads-up river bluff price (six-card bins on the board scorer), on against off
+  plo6RiverBluffIsPricedOnPeopleFolds: 'engine/aPlo6RiverBluffIsPricedOnPeopleFolds.law.test.ts',
   // the re-raised flop fold price (2026-12-01): one flop verdict, only on a re-raised-pot flop fold
   omahaReraisedFlopFoldIsPriced: 'engine/anOmahaReraisedFlopFoldPriceIsFast.law.test.ts',
   // the bomb-pot facing-bet price (2026-12-03; v2 2026-12-04): ONE joint two-board equity read per node (cached), only on a PLO5 two-board
@@ -206,6 +218,8 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   // 2026-12-06 NLH cash Burls / Wave-2 parity: two-sided turn/river facing-bet & raise defence + cash adaptation parity
   holdemFacingBetIsTwoSidedAndRecencyPriced: 'engine/aHoldemCashBurlsParityIsFast.law.test.ts',
   holdemCashAdaptationParityIsPriced: 'engine/aHoldemCashBurlsParityIsFast.law.test.ts',
+  // 2026-12-08 holdem-honest-v2: the class-table turn plan and the river price, timed per node on the real tail nodes
+  holdemFacingBetIsPlannedOnOwnEvidence: 'engine/aHoldemOwnEvidencePlanIsFast.law.test.ts',
   opponentRecordIsOnePerPlayer:
     'engine/opponentRecord/anOpponentIsReadFromHisOneRecordOnHandOne.law.test.ts',
 });

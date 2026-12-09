@@ -22,9 +22,17 @@
  *             the hand, or he reached a showdown and mucked (public events only; no card is read). The shown sample
  *             never sees them (lead-8 OFA finding); hiddenShare / hiddenNonTop20 count each as non-value:
  *             (k + h) / (n + h). Which of the two the price reads is the caller's flag (omahaPeoplePriorCountsHiddenBets).
- * Run from server/:  npx tsx scripts/omaha-turn-line-people-prior-fit.ts <out.data.ts> <export.json>...
+ * Run from server/:  npx tsx scripts/omaha-turn-line-people-prior-fit.ts <out.data.ts> <export.json>... [--per-player-only]
+ *
+ * omahaPeopleTablesArePerPlayer (PLO lead-16, 2026-12-08): every cell is also tallied PER PERSON (in memory only) and
+ * fitted over players into HorseOmahaTurnLinePeoplePrior.perPlayer.data.ts beside the live file (the same shape;
+ * server/scripts/omaha-people-tables-per-player.mjs). With --per-player-only only that file is written.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
+// @ts-expect-error untyped pure ops library
+import { PerPlayerLedger } from '../../scripts/ops/people-per-player-fit-lib.mjs';
+// @ts-expect-error untyped generator module beside this script
+import { writeTurnLinePerPlayerTable } from './omaha-people-tables-per-player.mjs';
 import type { Card } from '../src/types.js';
 import { scoreOmahaHiPartial } from '../src/engine/HorseEval.js';
 import { OMAHA_BET_READ_VALUE_BEATS } from '../src/engine/HorseOmahaBetRead.js';
@@ -99,7 +107,10 @@ for (const l of LINES)
     for (const b of BUCKETS) cells[`${l}.${w}.${b}`] = { n: 0, k: 0, kTop20: 0, hidden: 0 };
 const NOT_TOP20 = 1 - OMAHA_BET_READ_VALUE_BEATS;
 
-const [out, ...files] = process.argv.slice(2);
+const PER_PLAYER_ONLY = process.argv.includes('--per-player-only');
+const [out, ...files] = process.argv.slice(2).filter((x) => x !== '--per-player-only');
+/** omahaPeopleTablesArePerPlayer: each cell's observations by the person who bet (in memory only). */
+const PPL = new PerPlayerLedger();
 let hands = 0;
 let used = 0;
 const ids = new Set<string>();
@@ -128,7 +139,7 @@ for (const f of files) {
     };
     let flopWagers = 0;
     let turnWagered = false;
-    const pending: { seat: number; cell: C; V: number }[] = [];
+    const pending: { seat: number; cell: C; V: number; key: string }[] = [];
     let ok = true;
     for (const a of h.actions ?? []) {
       if (a.stage !== st && ['preflop', 'flop', 'turn', 'river'].includes(a.stage)) {
@@ -164,8 +175,9 @@ for (const f of files) {
             const ca = !aggrOn.flop.has(a.seat) && callOn.flop.has(a.seat) ? 1 : 0;
             const V = OMAHA_EV_VALUE_SHARE.turn[bucket as 'big'] * 0.8 ** ag * 0.9 ** ca;
             const line = flopWagers === 0 ? 'checked' : 'led';
-            const c = cells[`${line}.${active > 2 ? 'mw' : 'hu'}.${bucket}`];
-            if (c) pending.push({ seat: a.seat, cell: c, V });
+            const key = `${line}.${active > 2 ? 'mw' : 'hu'}.${bucket}`;
+            const c = cells[key];
+            if (c) pending.push({ seat: a.seat, cell: c, V, key });
           }
         }
         turnWagered = true;
@@ -187,7 +199,10 @@ for (const f of files) {
       if (!p || p.isHorse !== false) continue;
       if (!Array.isArray(cards)) {
         // hidden: not shown, and he folded after the bet or the hand reached a showdown (two or more never folded)
-        if (folded.has(b.seat) || liveAtEnd >= 2) b.cell.hidden++;
+        if (folded.has(b.seat) || liveAtEnd >= 2) {
+          b.cell.hidden++;
+          PPL.add(b.key, p.userId, { h: 1 });
+        }
         continue;
       }
       if (cards.length !== (h.gv === 'plo4' ? 4 : 5)) continue;
@@ -195,6 +210,7 @@ for (const f of files) {
       b.cell.n++;
       if (s > b.V) b.cell.k++;
       if (s > NOT_TOP20) b.cell.kTop20++;
+      PPL.add(b.key, p.userId, { n: 1, k: s > b.V ? 1 : 0, kTop20: s > NOT_TOP20 ? 1 : 0 });
       any = true;
     }
     if (any) used++;
@@ -237,5 +253,16 @@ const ts = `/**
  */
 export const OMAHA_TURN_LINE_PEOPLE_PRIOR_DATA = ${JSON.stringify(data, null, 2)} as const;
 `;
-writeFileSync(out, ts);
-console.log(JSON.stringify(data.turn));
+if (!PER_PLAYER_ONLY) {
+  writeFileSync(out, ts);
+  console.log(JSON.stringify(data.turn));
+}
+// omahaPeopleTablesArePerPlayer (lead-16): the per-player file beside the live one, from the same observations
+writeTurnLinePerPlayerTable(
+  PPL,
+  out.replace(/[^/]*$/, 'HorseOmahaTurnLinePeoplePrior.perPlayer.data.ts'),
+  {
+    hands,
+    used,
+  }
+);

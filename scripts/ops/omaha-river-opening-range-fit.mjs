@@ -59,7 +59,10 @@ const engine = (f) => new URL(`../../server/src/engine/${f}`, import.meta.url).h
  * The fit itself, pure on its inputs: `rows` the pull rows, `horses` the Horse account ids. Returns the tables
  * (without version / source dates when `version` is omitted).
  */
-export async function fitRiverOpeningRanges(rows, horses, version = 'test') {
+export async function fitRiverOpeningRanges(rows, horses, version = 'test', games = ['plo4', 'plo5']) {
+  // `games` (plo6-bluff 2026-12-08): the games fit; PLO6 (six shown cards) is fit only when asked for
+  // (scripts/ops/plo6-river-bluff-fit.mjs). The default is the PLO4/PLO5 table exactly as before.
+  const GAMES = new Set(games);
   const { scoreOmahaHiPartial } = await import(engine('HorseEval.ts'));
   const { PairSet, countHoldingsWithout } = await import(engine('HorseOmahaFacingBetEv.ts'));
   const { omahaBetReadCard } = await import(engine('HorseOmahaBetRead.ts'));
@@ -113,7 +116,7 @@ export async function fitRiverOpeningRanges(rows, horses, version = 'test') {
     const board = (h.cc ?? []).map(omahaBetReadCard);
     if (board.length !== 5 || board.some((c) => !c)) continue;
     const v = String(h.gv).toLowerCase();
-    if (v !== 'plo4' && v !== 'plo5') continue;
+    if (!GAMES.has(v)) continue;
     const uidOf = new Map((h.pl ?? []).map((p) => [Number(p[0]), p[1]]));
     const acts = [];
     let rit = false;
@@ -142,7 +145,8 @@ export async function fitRiverOpeningRanges(rows, horses, version = 'test') {
     const shown = new Map();
     for (const [u, cs] of Object.entries(h.hc ?? {})) {
       const cards = (Array.isArray(cs) ? cs : []).map(omahaBetReadCard);
-      if ((cards.length === 4 || cards.length === 5) && cards.every(Boolean)) shown.set(u, cards);
+      if ((cards.length === 4 || cards.length === 5 || (cards.length === 6 && v === 'plo6')) && cards.every(Boolean))
+        shown.set(u, cards);
     }
     const turnWager = acts.some((x) => x.stage === 'turn' && W(x.act));
     const prev = turnWager ? 'bet' : 'check';
@@ -162,6 +166,8 @@ export async function fitRiverOpeningRanges(rows, horses, version = 'test') {
         if (p !== null) {
           c.hist[binOf(p)]++;
           c.shown++;
+          // shown hands per player, for the dominance read of a fit that asks for it (plo6-bluff)
+          (c.by ??= new Map()).set(u, (c.by.get(u) ?? 0) + 1);
         }
       }
     };
@@ -191,14 +197,21 @@ export async function fitRiverOpeningRanges(rows, horses, version = 'test') {
     return own.map((x, i) => (c.shown * x + SHRINK_K * parent[i]) / (c.shown + SHRINK_K));
   };
   const r5 = (x) => Math.round(x * 1e5) / 1e5;
+  // PLO6 cells also carry who showed the hands (plo6-bluff): people, the top player's and the top three's shares
+  const dom = (v, c) => {
+    if (v !== 'plo6') return {};
+    const xs = [...(c?.by?.values() ?? [])].sort((a, b) => b - a);
+    const t = xs.reduce((a, b) => a + b, 0);
+    return { people: xs.length, top1: t ? r5(xs[0] / t) : 0, top3: t ? r5((xs[0] + (xs[1] ?? 0) + (xs[2] ?? 0)) / t) : 0 };
+  };
   const build = (fam) => {
     const out = {};
     for (const kind of ['checkfirst', 'ipstart', 'oopstart'])
-      for (const v of ['plo4', 'plo5']) {
+      for (const v of games) {
         const top = fam.get(`${kind}|${v}`);
         if (!top || !corrected(top)) continue;
         const parent = mix(top, ANCHOR);
-        out[`${v}|${kind}`] = { hist: parent.map(r5), shown: top.shown, n: top.n, notShown: top.lf };
+        out[`${v}|${kind}`] = { hist: parent.map(r5), shown: top.shown, n: top.n, notShown: top.lf, ...dom(v, top) };
         for (const prev of ['bet', 'check']) {
           const c = fam.get(`${kind}|${v}|${prev}`);
           out[`${v}|${kind}|${prev}`] = {
@@ -206,6 +219,7 @@ export async function fitRiverOpeningRanges(rows, horses, version = 'test') {
             shown: c?.shown ?? 0,
             n: c?.n ?? 0,
             notShown: c?.lf ?? 0,
+            ...dom(v, c),
           };
         }
       }

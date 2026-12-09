@@ -90,6 +90,7 @@ import {
 } from './horseVoiceStyle.js';
 import { LINES, TALK_PLACEHOLDERS, type TalkEvent, type TalkVoice } from './horseTableTalkLines.js';
 import type { SeatedPlayer, TableInfo } from '../types.js';
+import { tableMayHideIdentity } from '../engine/presentation/publicChannelIdentity.js';
 
 export type { TalkEvent, TalkVoice } from './horseTableTalkLines.js';
 
@@ -182,6 +183,12 @@ export interface TalkTable {
   isTournament: boolean;
   isDiamondCash: boolean;
   variant: string | null;
+  /**
+   * The table hides who sits where (`tables.is_anonymous`), or its row could not
+   * be read: a broadcast from a seat on the public channel names no account
+   * (publicChannelIdentity.ts). Read from the table row only, never the seat.
+   */
+  hidesIdentity: boolean;
 }
 
 export interface TalkWinner {
@@ -243,6 +250,7 @@ export function talkTableFrom(tableInfo: TableInfo, isTournament: boolean): Talk
     isTournament,
     isDiamondCash: tableInfo.arena?.asset === 'diamonds',
     variant: tableInfo.game_variant ?? null,
+    hidesIdentity: tableMayHideIdentity(tableInfo),
   };
 }
 

@@ -1010,6 +1010,10 @@ export interface BusPayloadMap {
     secondsGranted: number;
     usesRemaining: number;
     totalRemaining: number;
+    /** The acting seat; sent at an anonymous table, where `playerId` is an alias. */
+    seat?: number;
+    /** True when `playerId` is a per-table alias, not an account id. */
+    anonymous?: boolean;
   };
   TIME_BANK_STOPPED: {
     tableId: string;

@@ -154,7 +154,16 @@ describe('the options a trial can never take', () => {
     expect(missing).toEqual([]);
   });
   it('the engine list equals the database list', () => {
-    const body = SQL.slice(SQL.indexOf('fn_ca_horse_option_trial_refused()\nRETURNS text[]'));
+    // the latest migration that redefines the refused list (an option added later redefines it in its own file)
+    const latest = readdirSync(MIGRATIONS)
+      .filter((f) => f.endsWith('.sql'))
+      .sort()
+      .map((f) => readFileSync(path.join(MIGRATIONS, f), 'utf8'))
+      .filter((t) =>
+        t.includes('FUNCTION public.fn_ca_horse_option_trial_refused()\nRETURNS text[]')
+      )
+      .pop()!;
+    const body = latest.slice(latest.indexOf('fn_ca_horse_option_trial_refused()\nRETURNS text[]'));
     const sqlList = [...body.slice(0, body.indexOf(']::text[]')).matchAll(/'([A-Za-z0-9]+)'/g)].map(
       (m) => m[1]
     );

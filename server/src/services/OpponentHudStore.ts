@@ -167,6 +167,8 @@ export const HUD_LIVE_SNAPSHOT_FAMILIES: readonly HudFamily[] = ['plo4', 'plo5']
 export const HUD_NLH_RIVER_CONSUMERS: readonly string[] = [
   'holdemRiverBluffIsPricedOnPeople',
   'holdemFacingBetIsTwoSidedAndRecencyPriced',
+  // holdem-honest-v2 2026-12-08: the facing bet priced on his own evidence (HUD honesty/value shift)
+  'holdemFacingBetIsPlannedOnOwnEvidence',
   'holdemCashAdaptationParityIsPriced',
   // lead-14 AGGREAD (default off): the river facing-wager call priced on his wager frequency (t/r stab/lead .hu)
   'opponentWagerFrequencyPricesTheCall',
@@ -179,6 +181,8 @@ export const HUD_NLH_RIVER_CONSUMERS: readonly string[] = [
 export const HUD_NLH_TURN_CONSUMERS: readonly string[] = [
   'holdemTurnBluffIsPricedOnPeople',
   'holdemFacingBetIsTwoSidedAndRecencyPriced',
+  // holdem-honest-v2 2026-12-08: the facing bet priced on his own evidence (HUD honesty/value shift)
+  'holdemFacingBetIsPlannedOnOwnEvidence',
   'holdemCashAdaptationParityIsPriced',
   'opponentWagerFrequencyPricesTheCall',
 ];

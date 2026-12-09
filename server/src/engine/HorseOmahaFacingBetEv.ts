@@ -357,6 +357,21 @@ export function omahaEvSixCardFastCount(on: boolean): void {
   sixCardFastCount = on === true;
 }
 
+/**
+ * plo6-bluff (2026-12-08): run `fn` with six-card holding counts on the six-card counter, exactly as evHandCounts
+ * does for a six-card hand (the same integers, faster), restoring the previous mode after. For callers that count
+ * six-card holdings outside evHandCounts (HorsePlo6RiverBluff's exact card-removal bins).
+ */
+export function withSixCardCount<T>(fn: () => T): T {
+  const before = sixCardCount;
+  sixCardCount = sixCardFastCount;
+  try {
+    return fn();
+  } finally {
+    sixCardCount = before;
+  }
+}
+
 /** The same count over the cards of the mask (allLo, allHi) only. */
 function countHoldingsAmong(
   m: number,

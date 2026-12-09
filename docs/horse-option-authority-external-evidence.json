@@ -399,6 +399,48 @@
       "path": "/Volumes/SmarterArchives/agent-evidence/extreme-archive/plo-lead16-pko-bounty-01BNteGa/BARS.md",
       "status": "found",
       "verifiedOn": "2026-12-08"
+    },
+    {
+      "doc": "omahaOpponentLifetimeHudDecides.md",
+      "path": "/Volumes/SmarterWork/agent-work/extreme-capacity/plo-lead16-01BNteGa/hud-decides/grade/BARS.md",
+      "status": "found",
+      "verifiedOn": "2026-12-09"
+    },
+    {
+      "doc": "omahaOpponentLifetimeHudDecides.md",
+      "path": "/Volumes/SmarterWork/agent-work/extreme-capacity/plo-lead16-01BNteGa/hud-decides/src/score.py",
+      "status": "found",
+      "verifiedOn": "2026-12-09"
+    },
+    {
+      "doc": "omahaOpponentLifetimeHudDecides.md",
+      "path": "/Volumes/SmarterWork/agent-work/extreme-capacity/plo-lead16-01BNteGa/hud-decides/src/enrich.mts",
+      "status": "found",
+      "verifiedOn": "2026-12-09"
+    },
+    {
+      "doc": "omahaOpponentLifetimeHudDecides.md",
+      "path": "/Volumes/SmarterWork/agent-work/extreme-capacity/plo-lead16-01BNteGa/hud-decides/grade/SCORER.sha256",
+      "status": "found",
+      "verifiedOn": "2026-12-09"
+    },
+    {
+      "doc": "omahaOpponentLifetimeHudDecides.md",
+      "path": "/Volumes/SmarterWork/agent-work/extreme-capacity/plo-lead16-01BNteGa/hud-decides/grade/out/SCORE-main.txt",
+      "status": "found",
+      "verifiedOn": "2026-12-09"
+    },
+    {
+      "doc": "omahaOpponentLifetimeHudDecides.md",
+      "path": "/Volumes/SmarterWork/agent-work/extreme-capacity/plo-lead16-01BNteGa/hud-decides/grade/out/SCORE-combo.txt",
+      "status": "found",
+      "verifiedOn": "2026-12-09"
+    },
+    {
+      "doc": "omahaOpponentLifetimeHudDecides.md",
+      "path": "/Volumes/SmarterWork/agent-work/extreme-capacity/plo-lead16-01BNteGa/hud-decides/grade/spar/",
+      "status": "found",
+      "verifiedOn": "2026-12-09"
     }
   ]
 }

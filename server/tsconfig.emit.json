@@ -17,6 +17,7 @@
     "src/engine/HorseOmahaPeopleFoldTables.json",
     "src/engine/HorseOmahaRiverOpeningRangeTables.json",
     "src/engine/HorseOmahaV38PeopleFoldTables.json",
+    "src/engine/HorsePlo6RiverBluffTables.json",
     "src/maintenance/maintenanceSchedulePolicy.json",
     "src/services/horseUnionCashPlan.json"
   ],

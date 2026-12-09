@@ -394,6 +394,10 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   // 2026-12-06 NLH cash Burls / Wave-2 parity (ship dark): two-sided turn/river facing-bet & facing-raise pricing
   // with 12h/72h recency decay, pooled shift, fold-spiral breaker, continuous 0.40-pot size honesty, and lifetime+7d HUD
   'holdemFacingBetIsTwoSidedAndRecencyPriced',
+  // 2026-12-08 PLO lead-16 holdem-honest-v2 (ship dark): the successor of the two-sided read: the heads-up NLH cash
+  // turn/river facing bet or raise priced on the bettor's OWN evidence only, two-way at P >= 0.75, the turn call with the
+  // river played to a plan
+  'holdemFacingBetIsPlannedOnOwnEvidence',
   // 2026-12-06 NLH cash Wave-2 adaptation parity (ship dark): all-lines turn bluffs with lifetime+7d+session fold reads,
   // deterministic EV-priced light 3-bets/squeezes replacing !tightOpener, sizing elasticity, small-bet range protection,
   // deep-stack turn realization, and seat-relative IP/OOP aggression
@@ -519,6 +523,9 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   // 2026-12-08 lead-16 regime-read (lead-15 PLO2SIDE design): a bettor's recent shown record prices the heads-up
   // turn/river call both ways (ships dark)
   'omahaFacingBetOwnRecordPricesBothWays',
+  // 2026-12-08 lead-16 regime-v2 (version 2 of the line above): his last 40 shown bets' posterior prices the heads-up
+  // turn/river call both ways at 2:1 odds (ships dark)
+  'omahaFacingBetOwnRecordPosteriorPrices',
   // 2026-11-26 PLO-OWNER lead-7: heads-up flop facing one bet, the V40 class cap priced against the bettor's range
   // on people-only flop shares for the call-or-fold check (ships dark)
   'omahaFlopPressureCapIsPriced',
@@ -532,6 +539,9 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   // 2026-12-01 PLO-OWNER lead-12 worker RR-TURN: a re-raised pot's turn bet priced on people's re-raised-pot turn bets
   // of the bettor's flop line, his record in its own unit; fold -> call only (ships dark)
   'omahaTurnBetPriorIsPotTypeSplit',
+  // 2026-12-08 PLO lead-16 worker people-tables: every live Omaha people table read from its fit PER PLAYER (each person
+  // counted once, a dominated cell carries its parent) instead of the pooled tally (ships dark)
+  'omahaPeopleTablesArePerPlayer',
   // 2026-12-03 PLO-OWNER lead-13 worker KEYTYPE: every price reads a bettor's own record against people's share in the
   // record's own cell (findings L1-L8 of the shared record key; both directions: ships dark)
   'omahaRecordReadsItsOwnCell',
@@ -646,10 +656,17 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   'omahaHiLoTournamentFirstIn',
   'plo6TopSetNutRealization',
   'plo6ManiacPriceRefusalToRangePlay',
+  'plo6FacingBetIsLinePriced',
   'plo6FacingBetIsPriced',
   'plo6FacingBetIsPricedV2',
+  // 2026-12-08 PLO lead-16 plo6-bluff (owner order 2026-12-08 2:44 PM CST, PLO6 audited and improved fully): PLO6
+  // high cash postflop decisions run every Monte Carlo estimate at the measured depth 2.5x (ships dark)
+  'plo6EquityBudgetIsMeasured',
   'v62RiverBettorPolarity',
   'readPostflopFoldRate',
+  // 2026-12-08 PLO lead-16 plo6-bluff (owner order 2026-12-08 2:44 PM CST, PLO6 audited and improved fully): the PLO6
+  // heads-up river check priced as a bluff on people's folds, six-card blockers and his own record (ships dark)
+  'plo6RiverBluffIsPricedOnPeopleFolds',
   'readShrinkResponse',
   'readBreakEvenBluff',
   'omahaNeutralUnknown',
@@ -1464,6 +1481,11 @@ const OVERRIDES: Readonly<Partial<Record<keyof HorseDecideOpts & string, Overrid
     'NLH cash (table and Lightning), heads-up, turn and river, facing a wager or raise',
     'two-sided EV facing-bet/raise defence with 12h/72h recency, pooled shift, fold-spiral breaker, 0.40-pot honesty and HUD prior',
   ],
+  holdemFacingBetIsPlannedOnOwnEvidence: [
+    HOLDEM,
+    'NLH cash (table and Lightning), heads-up, turn and river, facing the first bet or a raise, the decision a call or a fold',
+    'two-way on his own evidence only (shown record or HUD shift), the way it points, at P >= 0.75; the turn call priced with the river played to a plan',
+  ],
   holdemCashAdaptationParityIsPriced: [
     HOLDEM,
     'NLH cash (table and Lightning), heads-up postflop and cash preflop',
@@ -1560,6 +1582,11 @@ const OVERRIDES: Readonly<Partial<Record<keyof HorseDecideOpts & string, Overrid
   lightningEarlyFoldNeedsFoldThrough: ['Lightning', 'Lightning early folds before the river'],
   lightningCheapEntryHoldem: ['Lightning', 'Lightning NLH small blind complete / over-limp'],
   lightningCheapEntryOmaha: ['Lightning', 'Lightning PLO4/PLO5 small blind complete / over-limp'],
+  plo6FacingBetIsLinePriced: [
+    'PLO6',
+    'PLO6 cash turn and river facing a bet or a raise (table and Lightning), heads-up and multiway',
+    'fold, call or keep-raise priced by equity against the bettor line range versus the price; V58/V59 and the paired-board fold stand aside (owner order 2026-12-08)',
+  ],
   fixedLimitBetsAreNeverProbes: [
     'Fixed-Limit',
     'Fixed limit (flh, flo8), opponent probe tallies, every Horse process',
@@ -1570,10 +1597,20 @@ const OVERRIDES: Readonly<Partial<Record<keyof HorseDecideOpts & string, Overrid
     'Every variant, opponent exploit learning (live memory and the durable profile) and the gear-shift gate, every Horse process',
     'the style-shift release fires only beyond sampling noise and ages only the statistic that moved (process switch)',
   ],
+  plo6RiverBluffIsPricedOnPeopleFolds: [
+    'PLO6',
+    'PLO6 cash heads-up river, nothing to call (table and Lightning, one board)',
+    'a final check becomes the best-priced bluff: six-card card removal, people folds by line and size (dominated cells read the PLO5 prior), his river fold record',
+  ],
   plo6FacingBetIsPricedV2: [
     'PLO6',
     'PLO6 cash facing a bet (table and Lightning)',
     'six-card native facing-bet pricing model fixing V1 valueShare blowup, low-SPR jams, six-card bluff priors, paired-board guard, and river call->fold',
+  ],
+  plo6EquityBudgetIsMeasured: [
+    'PLO6',
+    'PLO6 high cash postflop decisions (table and Lightning, one board)',
+    'every Monte Carlo estimate of the decision at the measured equity depth 2.5x the 120-sample budget (budget only; the action rules are unchanged)',
   ],
 };
 

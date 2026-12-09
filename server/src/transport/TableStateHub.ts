@@ -420,6 +420,19 @@ export class TableStateHub {
     for (const id of userIds) book.register(id);
   }
 
+  /**
+   * The alias every other viewer of this anonymous room sees for an account
+   * (registered now if the book did not know it yet), or null when the room is
+   * not anonymous or the id is not an account id. For a frame the engine sends
+   * outside the hub, on the public `table:<id>` channel (review E2).
+   */
+  publicAliasOf(tableId: string, userId: string): string | null {
+    const book = this.aliasBooks.get(tableId);
+    if (!book) return null;
+    book.register(userId);
+    return book.aliasOf(userId);
+  }
+
   /** True when this room's frames are sent through an alias book. */
   isAnonymous(tableId: string): boolean {
     return this.aliasBooks.has(tableId);

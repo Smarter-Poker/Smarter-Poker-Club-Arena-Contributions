@@ -39,8 +39,17 @@
  * Payloads:
  *   broadcast event `voice-signal`
  *   { from, to, kind: 'offer' | 'answer' | 'ice', data }
- * Presence (key = userId) is peer discovery: presence sync says who is in the
- * room, join/leave says who arrived and who left.
+ * Presence is peer discovery: presence sync says who is in the room,
+ * join/leave says who arrived and who left.
+ *
+ * NO ACCOUNT ID IN THE ROOM (review E2, 2026-12-09). Every peer in the room is
+ * known by a VOICE KEY, a random token minted per session, never by its account
+ * id: the presence key, `from` and `to` are voice keys, and a peer's presence
+ * entry carries only its seat number. Keyed on the account id, the room handed
+ * every seated player every other seat's account id, which at an anonymous
+ * table (`tables.is_anonymous`) is exactly what the table hides. The seat is
+ * what the felt needs (a speaking bubble sits over a seat) and every seated
+ * player already sees who sits in which seat, so it names nobody new.
  *
  * THE TWO THINGS A BARE MESH CANNOT DO, AND THE ONE THING THAT FIXES BOTH
  * ──────────────────────────────────────────────────────────────────────────
@@ -89,6 +98,7 @@
 
 import { supabase } from '../lib/supabase';
 import { reportError } from '../utils/errorReporter';
+import { randomPresenceKey } from '../lib/presenceKey';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -242,8 +252,14 @@ export interface VoiceSessionState {
   isMuted: boolean;
   /** The mic is open right now, whether by holding the button or latching it. */
   isTransmitting: boolean;
-  /** Everyone audible right now, local player included. Stable identity. */
-  speakingPlayerIds: string[];
+  /**
+   * The seats audible right now, the local player's included. Stable identity.
+   * Seats, not account ids: the room never learns who a peer is (see the
+   * header); the felt maps a seat to the player it shows there.
+   */
+  speakingSeats: number[];
+  /** This player's own seat at the table, 0 until eligibility has read it. */
+  seat: number;
   peerStates: Record<string, VoicePeerState>;
   error: VoiceError | null;
   status: VoiceStatus;
@@ -313,8 +329,11 @@ export function rmsFromTimeDomain(data: ArrayLike<number>): number {
   return Math.sqrt(sum / data.length);
 }
 
-/** Two id lists hold the same set, order ignored. Used to keep identity stable. */
-export function sameIdSet(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean {
+/** Two lists hold the same set, order ignored. Used to keep identity stable. */
+export function sameIdSet<T extends string | number>(
+  a: ReadonlyArray<T>,
+  b: ReadonlyArray<T>
+): boolean {
   if (a === b) return true;
   if (a.length !== b.length) return false;
   const seen = new Set(a);
@@ -553,7 +572,8 @@ const INITIAL_STATE: VoiceSessionState = {
   isJoined: false,
   isMuted: true,
   isTransmitting: false,
-  speakingPlayerIds: [],
+  speakingSeats: [],
+  seat: 0,
   peerStates: {},
   error: null,
   status: 'idle',
@@ -573,6 +593,11 @@ type Listener = (state: VoiceSessionState) => void;
 export class TableVoiceSession {
   readonly tableId: string;
   readonly userId: string;
+  /**
+   * This session's name in the voice room: presence key, `from` and `to`. A
+   * random token, so the room never carries an account id (review E2).
+   */
+  readonly voiceKey: string = randomPresenceKey('voice');
 
   private state: VoiceSessionState = INITIAL_STATE;
   private listeners = new Set<Listener>();
@@ -588,10 +613,12 @@ export class TableVoiceSession {
   private audioCtx: AudioContext | null = null;
   private localMeter: LevelMeter | null = null;
   private peers = new Map<string, PeerRecord>();
+  /** voice key -> the seat that peer announced in its presence entry. */
+  private peerSeats = new Map<string, number>();
 
   private levelTimer: ReturnType<typeof setInterval> | null = null;
   private silenceTimer: ReturnType<typeof setInterval> | null = null;
-  /** id -> epoch ms the level last crossed the threshold (the hold window). */
+  /** voice key -> epoch ms the level last crossed the threshold (the hold window). */
   private lastLoudAt = new Map<string, number>();
 
   private eligibilityChecked = false;
@@ -621,15 +648,12 @@ export class TableVoiceSession {
     if (this.destroyed && !patch.status) return;
     const next = { ...this.state, ...patch };
 
-    // Identity discipline: `speakingPlayerIds` is consumed by useSeatChatBubbles
+    // Identity discipline: `speakingSeats` is consumed by useSeatChatBubbles
     // and by any memo hanging off it. Handing back a NEW array describing the
     // SAME set on every 100ms tick would re-run all of them ten times a second
     // for no change at all.
-    if (
-      patch.speakingPlayerIds &&
-      sameIdSet(this.state.speakingPlayerIds, patch.speakingPlayerIds)
-    ) {
-      next.speakingPlayerIds = this.state.speakingPlayerIds;
+    if (patch.speakingSeats && sameIdSet(this.state.speakingSeats, patch.speakingSeats)) {
+      next.speakingSeats = this.state.speakingSeats;
     }
 
     const unchanged =
@@ -637,7 +661,8 @@ export class TableVoiceSession {
       next.isJoined === this.state.isJoined &&
       next.isMuted === this.state.isMuted &&
       next.isTransmitting === this.state.isTransmitting &&
-      next.speakingPlayerIds === this.state.speakingPlayerIds &&
+      next.speakingSeats === this.state.speakingSeats &&
+      next.seat === this.state.seat &&
       next.error === this.state.error &&
       next.status === this.state.status &&
       shallowEqual(next.peerStates, this.state.peerStates);
@@ -708,6 +733,7 @@ export class TableVoiceSession {
     this.setState({ status: 'checking' });
 
     let failure: VoiceError | null = null;
+    let ownSeat = 0;
     try {
       const { data: table } = await supabase
         .from('tables')
@@ -730,6 +756,8 @@ export class TableVoiceSession {
           .eq('user_id', this.userId)
           .is('left_at', null)
           .maybeSingle();
+        const seatNumber = Number((seat as { seat_number?: unknown } | null)?.seat_number);
+        if (Number.isInteger(seatNumber) && seatNumber > 0) ownSeat = seatNumber;
         if (!seat) {
           failure = {
             code: 'not-seated',
@@ -760,6 +788,7 @@ export class TableVoiceSession {
     this.eligibilityChecked = true;
     this.eligible = !failure;
     this.setState({
+      seat: ownSeat,
       isAvailable: this.eligible,
       error: failure,
       status: this.state.isJoined ? this.state.status : 'idle',
@@ -886,12 +915,13 @@ export class TableVoiceSession {
     this.stopLocalStream();
     this.closeAudioContext();
     this.lastLoudAt.clear();
+    this.peerSeats.clear();
 
     this.setState({
       isJoined: false,
       isMuted: true,
       isTransmitting: false,
-      speakingPlayerIds: [],
+      speakingSeats: [],
       peerStates: {},
       status: 'idle',
     });
@@ -925,7 +955,7 @@ export class TableVoiceSession {
     this.localStream.getAudioTracks().forEach((t) => {
       t.enabled = !muted;
     });
-    if (muted) this.lastLoudAt.delete(this.userId);
+    if (muted) this.lastLoudAt.delete(this.voiceKey);
     this.setState({ isMuted: muted, isTransmitting: !muted });
   }
 
@@ -957,9 +987,9 @@ export class TableVoiceSession {
             // player at this cash table (fn_ca_realtime_voice_member), so nobody
             // else can list the room, read connection details or inject frames.
             private: true,
-            // Keyed on the user id so presence IS the peer roster, and so a
-            // player with the table open twice does not appear as two peers.
-            presence: { key: this.userId },
+            // Keyed on this session's random voice key, never the account id
+            // (review E2): presence is the peer roster, and it names nobody.
+            presence: { key: this.voiceKey },
             // Never receive our own signalling frames.
             broadcast: { self: false },
           },
@@ -979,7 +1009,7 @@ export class TableVoiceSession {
         this.syncPeersFromPresence();
       });
       channel.on('presence', { event: 'leave' }, (payload: { key?: string }) => {
-        if (payload?.key && payload.key !== this.userId) this.closePeer(payload.key);
+        if (payload?.key && payload.key !== this.voiceKey) this.closePeer(payload.key);
         this.publishPeerStates();
       });
       // A join is handled by the sync that follows it, so there is exactly one
@@ -988,7 +1018,8 @@ export class TableVoiceSession {
       try {
         channel.subscribe((status: string) => {
           if (status === 'SUBSCRIBED') {
-            const tracked = channel.track?.({ userId: this.userId, joinedAt: Date.now() });
+            // The seat only: what the felt needs to place a speaking bubble.
+            const tracked = channel.track?.({ seat: this.state.seat, joinedAt: Date.now() });
             if (tracked && typeof (tracked as Promise<unknown>).catch === 'function') {
               (tracked as Promise<unknown>).catch((e: unknown) =>
                 reportError(e, 'TableVoiceSession.track')
@@ -1031,7 +1062,13 @@ export class TableVoiceSession {
     let ids: string[] = [];
     try {
       const state = channel.presenceState?.() ?? {};
-      ids = Object.keys(state).filter((id) => id && id !== this.userId);
+      ids = Object.keys(state).filter((id) => id && id !== this.voiceKey);
+      this.peerSeats.clear();
+      for (const id of ids) {
+        const entries = (state as Record<string, Array<{ seat?: unknown }>>)[id];
+        const seat = Number(Array.isArray(entries) ? entries[0]?.seat : undefined);
+        if (Number.isInteger(seat) && seat > 0) this.peerSeats.set(id, seat);
+      }
     } catch (e) {
       reportError(e, 'TableVoiceSession.presenceState');
       return;
@@ -1050,7 +1087,7 @@ export class TableVoiceSession {
   }
 
   private async handleSignal(msg: VoiceSignalMessage | undefined): Promise<void> {
-    if (!msg || msg.to !== this.userId || !msg.from || msg.from === this.userId) return;
+    if (!msg || msg.to !== this.voiceKey || !msg.from || msg.from === this.voiceKey) return;
     if (!this.localStream) return;
 
     const peer = this.ensurePeer(msg.from);
@@ -1070,7 +1107,7 @@ export class TableVoiceSession {
         await this.drainCandidates(peer);
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
-        this.send({ from: this.userId, to: msg.from, kind: 'answer', data: answer });
+        this.send({ from: this.voiceKey, to: msg.from, kind: 'answer', data: answer });
       } else if (msg.kind === 'answer') {
         if (pc.signalingState === 'stable') return; // A duplicate answer; harmless.
         await pc.setRemoteDescription(msg.data as RTCSessionDescriptionInit);
@@ -1109,7 +1146,7 @@ export class TableVoiceSession {
     if (existing && !existing.closed) return existing;
     if (!this.localStream) return null;
 
-    const initiator = shouldInitiateOffer(this.userId, peerId);
+    const initiator = shouldInitiateOffer(this.voiceKey, peerId);
 
     let pc: RTCPeerConnection;
     try {
@@ -1151,7 +1188,7 @@ export class TableVoiceSession {
     pc.onicecandidate = (event: RTCPeerConnectionIceEvent) => {
       if (!event.candidate) return;
       this.send({
-        from: this.userId,
+        from: this.voiceKey,
         to: peerId,
         kind: 'ice',
         data: event.candidate.toJSON ? event.candidate.toJSON() : event.candidate,
@@ -1191,7 +1228,7 @@ export class TableVoiceSession {
       const offer = await peer.pc.createOffer();
       if (peer.closed) return;
       await peer.pc.setLocalDescription(offer);
-      this.send({ from: this.userId, to: peer.id, kind: 'offer', data: offer });
+      this.send({ from: this.voiceKey, to: peer.id, kind: 'offer', data: offer });
     } catch (e) {
       reportError(e, 'TableVoiceSession.makeOffer');
     } finally {
@@ -1444,10 +1481,10 @@ export class TableVoiceSession {
     // which is the exact opposite of the reassurance the indicator is for.
     if (this.localMeter && !this.state.isMuted) {
       if (this.readLevel(this.localMeter) >= SPEAKING_RMS_THRESHOLD) {
-        this.lastLoudAt.set(this.userId, now);
+        this.lastLoudAt.set(this.voiceKey, now);
       }
     } else {
-      this.lastLoudAt.delete(this.userId);
+      this.lastLoudAt.delete(this.voiceKey);
     }
 
     for (const peer of this.peers.values()) {
@@ -1457,12 +1494,16 @@ export class TableVoiceSession {
       }
     }
 
-    const speaking: string[] = [];
-    for (const [id, at] of this.lastLoudAt) {
-      if (now - at <= SPEAKING_HOLD_MS) speaking.push(id);
-      else this.lastLoudAt.delete(id);
+    const speaking: number[] = [];
+    for (const [key, at] of this.lastLoudAt) {
+      if (now - at > SPEAKING_HOLD_MS) {
+        this.lastLoudAt.delete(key);
+        continue;
+      }
+      const seat = key === this.voiceKey ? this.state.seat : (this.peerSeats.get(key) ?? 0);
+      if (seat > 0 && !speaking.includes(seat)) speaking.push(seat);
     }
-    this.setState({ speakingPlayerIds: speaking });
+    this.setState({ speakingSeats: speaking });
   }
 
   private readLevel(meter: LevelMeter): number {

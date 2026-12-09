@@ -141,7 +141,21 @@ interface Row {
   cellR: Record<OmahaBetReadStreet, Cell>;
   /** Parallel fast-decay layer only: latest deterministic hand timestamp seen per street (ms, 0 when unset). */
   lastAtMs?: Record<OmahaBetReadStreet, number>;
+  /** Parallel fast-decay layer only (omahaFacingBetOwnRecordPosteriorPrices): his last OMAHA_OWN_SHOWN_RING shown
+   *  turn/river first bets, oldest first, each at full weight (a count, not a clock) */
+  shownRing?: OmahaOwnShownBet[];
 }
+/** One shown turn/river first bet of the count-based recent layer (omahaFacingBetOwnRecordPosteriorPrices). */
+export interface OmahaOwnShownBet {
+  readonly street: 'turn' | 'river';
+  readonly bucket: OmahaBetReadBucket;
+  readonly value: boolean;
+  /** the hand's own time (ms; 0 when the hand carried none) */
+  readonly atMs: number;
+}
+/** The count-based recent layer's length: his last 40 shown turn/river first bets (the reaction limit of the
+ *  lane's change bars, and the count at which a change of the frequent player's size reaches 2.5 SE). */
+export const OMAHA_OWN_SHOWN_RING = 40;
 function cell0(): Cell {
   return { bets: 0, shown: 0, value: 0, hidden: 0 };
 }
@@ -1146,6 +1160,15 @@ function omahaBetReadApply(
         cR.value *= dTime;
         cR.hidden *= dTime;
       }
+      // omahaFacingBetOwnRecordPosteriorPrices: the count-based recent layer keeps his last OMAHA_OWN_SHOWN_RING shown
+      // turn/river first bets in hand-time order (an older hand learned late goes to its place; no weight, no clock)
+      if (inc.bet && inc.bet.shown && (inc.street === 'turn' || inc.street === 'river'))
+        omahaOwnShownRingAdd(fr, {
+          street: inc.street,
+          bucket: inc.bet.bucket,
+          value: inc.bet.value,
+          atMs: atMs > 0 ? atMs : 0,
+        });
       // Out-of-order historical hands add with their age weight `addW` without decaying newer counts.
       const fd = isOutOfOrder ? 1 : OMAHA_BET_READ_FAST_DECAY;
       for (const line of linesOf(inc)) {
@@ -1619,6 +1642,69 @@ export function omahaOwnRecentRecordOf(
     }
   }
   return out;
+}
+
+/** Append one shown bet to a fast row's count-based layer in hand-time order, keeping the newest OMAHA_OWN_SHOWN_RING. */
+function omahaOwnShownRingAdd(fr: Row, bet: OmahaOwnShownBet): void {
+  const ring = (fr.shownRing ??= []);
+  let i = ring.length;
+  if (bet.atMs > 0) while (i > 0 && ring[i - 1]!.atMs > bet.atMs) i--;
+  ring.splice(i, 0, bet);
+  if (ring.length > OMAHA_OWN_SHOWN_RING) ring.splice(0, ring.length - OMAHA_OWN_SHOWN_RING);
+}
+
+/** His whole turn/river first-bet record beside his last shown bets (omahaFacingBetOwnRecordPosteriorPrices). */
+export interface OmahaOwnShownRecord {
+  /** his shown turn/river first bets by street and size, and how many were value, in the row every price reads (the
+   *  72-hour row, or his one record's row when the one record is installed) */
+  readonly full: ReadonlyArray<{
+    readonly street: 'turn' | 'river';
+    readonly bucket: OmahaBetReadBucket;
+    readonly shown: number;
+    readonly value: number;
+  }>;
+  /** his last OMAHA_OWN_SHOWN_RING shown turn/river first bets, oldest first */
+  readonly ring: readonly OmahaOwnShownBet[];
+}
+
+/**
+ * HIS LAST SHOWN BETS BESIDE HIS WHOLE RECORD (omahaFacingBetOwnRecordPosteriorPrices, default OFF; the ONE accessor
+ * that option reads): the first-bet cells on the turn and river of the row every price reads (recordOrStoreRow) and
+ * the count-based layer this store keeps in his fast row. No clock, no identity. Null with no user, another game or
+ * no row. Pure read.
+ */
+export function omahaOwnShownRecordOf(
+  userId: string | null | undefined,
+  game: string
+): OmahaOwnShownRecord | null {
+  const v = String(game ?? '').toLowerCase();
+  if (!userId || !OMAHA_BET_READ_VARIANTS.has(v)) return null;
+  const rk = rowKey(userId, v);
+  const me = recordOrStoreRow(rk);
+  if (!me) return null;
+  const full: Array<OmahaOwnShownRecord['full'][number]> = [];
+  for (const st of ['turn', 'river'] as const)
+    for (const bk of OMAHA_BET_READ_BUCKETS) {
+      noteRecordRead(cellKeyOf(v, st, 'any', bk, 'shown'));
+      const c = familyOf(me, 'any')[st][bk];
+      full.push({ street: st, bucket: bk, shown: c.shown, value: c.value });
+    }
+  return { full, ring: fastRows.get(rk)?.shownRing?.slice() ?? [] };
+}
+
+/**
+ * GRADING / TEST SEAM (no production caller): a bettor's count-based layer set outright in the INSTALLED store (the
+ * row every price reads is left as it is; seed it with omahaOwnRecentRecordSeed).
+ */
+export function omahaOwnShownRingSeed(
+  userId: string,
+  game: string,
+  ring: readonly OmahaOwnShownBet[]
+): void {
+  const fr = fastRowOf(rowKey(userId, String(game).toLowerCase()));
+  fr.shownRing = [];
+  for (const b of ring) omahaOwnShownRingAdd(fr, b);
+  betReadEpoch++;
 }
 
 /**

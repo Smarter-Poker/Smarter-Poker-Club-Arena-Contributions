@@ -13,7 +13,9 @@
  * Pins:
  *   - the producer to host mapping is a declared table, never a source list
  *     in code;
- *   - PokerAtlas is not mapped to the Mac (it moves off it, 2026-12-08);
+ *   - the 20261208225116 seed list leaves PokerAtlas out (a move off the Mac
+ *     was planned on 2026-12-08); the move was stopped, and 20261209014007
+ *     maps PokerAtlas to the Mac (tests/pokeratlas-alerts-join-the-mac-outage.law.test.ts);
  *   - the join happens only for a new firing member, only while the host is
  *     silent and its heartbeat member firing on an open incident, and is
  *     recorded as a host_outage_member event;
@@ -41,8 +43,15 @@ describe('a host outage is one incident', () => {
     expect(code).toContain('CREATE TABLE smarter_private.reliability_producer_hosts');
     expect(code).toContain('ENABLE ROW LEVEL SECURITY');
     const seeds = sql.slice(
-      sql.indexOf('INSERT INTO smarter_private.reliability_producer_hosts (source, host, runs_there) VALUES'),
-      sql.indexOf(';', sql.indexOf('INSERT INTO smarter_private.reliability_producer_hosts (source, host, runs_there) VALUES'))
+      sql.indexOf(
+        'INSERT INTO smarter_private.reliability_producer_hosts (source, host, runs_there) VALUES'
+      ),
+      sql.indexOf(
+        ';',
+        sql.indexOf(
+          'INSERT INTO smarter_private.reliability_producer_hosts (source, host, runs_there) VALUES'
+        )
+      )
     );
     const sources = [...seeds.matchAll(/\('([^']+)', 'ops-mac-studio'/g)].map((m) => m[1]).sort();
     expect(sources).toEqual([
@@ -53,8 +62,8 @@ describe('a host outage is one incident', () => {
       'mac-studio-git-maintenance',
       'mac-studio.ssd-watch',
     ]);
-    // PokerAtlas moves off the Mac: neither its runtime nor the workers
-    // watchdog that reports on it may attach to a Mac outage.
+    // This file's own seeds leave PokerAtlas out; 20261209014007 adds it once
+    // the move off the Mac was stopped (see that migration's law test).
     expect(seeds).not.toMatch(/pokeratlas|workers\.|scraper-watchdog/);
     // The function reads the table; it names no producer source itself.
     for (const e of edits) {
@@ -70,7 +79,9 @@ describe('a host outage is one incident', () => {
       'NOT EXISTS (SELECT 1 FROM smarter_private.reliability_alert_members x WHERE x.member_key = p_member_key)'
     );
     expect(join_).toContain('hb.expected AND hb.silence_event_key IS NOT NULL');
-    expect(join_).toContain("hm.member_key = 'host-heartbeat:' || hb.silence_event_key AND hm.status = 'firing'");
+    expect(join_).toContain(
+      "hm.member_key = 'host-heartbeat:' || hb.silence_event_key AND hm.status = 'firing'"
+    );
     expect(join_).toContain("hi.fingerprint = hm.fingerprint AND hi.status <> 'closed'");
     expect(join_).toContain("ph.source = coalesce(p_evidence->>'raw_source', p_source_family)");
     expect(join_).toContain('v_fp := v_host_fp;');
@@ -85,7 +96,9 @@ describe('a host outage is one incident', () => {
 
   it('adds no recovery, escalation path or periodic work', () => {
     const added = edits.join(' ').replace(ANCHOR_LINE, '');
-    expect(added).not.toMatch(/reliability_escalate|reliability_transition|reliability_enqueue_notification/);
+    expect(added).not.toMatch(
+      /reliability_escalate|reliability_transition|reliability_enqueue_notification/
+    );
     expect(added).not.toMatch(/\bUPDATE\b/);
     expect(code).not.toMatch(/cron\.schedule|cron\.job/);
     expect(sql).toMatch(/^-- periodic-work: none added\.$/m);

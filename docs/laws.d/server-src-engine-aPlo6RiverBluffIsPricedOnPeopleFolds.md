@@ -1,0 +1,3 @@
+# server/src/engine/aPlo6RiverBluffIsPricedOnPeopleFolds.law.test.ts
+
+PLO6 heads-up river bluff priced (plo6RiverBluffIsPricedOnPeopleFolds, plo6-bluff; owner order 2026-12-08 2:44 PM CST, PLO6 audited and improved fully): at the real node of hand a7bdb14b every stream checks without the option and bets one priced candidate amount with it, naming the option; a calling station is not bluffed; a people cell where one person holds over 1/3 or the top three over 2/3 is never read (the PLO5 prior is, with no answers behind it); six-card card removal is exact on both counters; PLO5, a bet to call and a third player are untouched; on costs less than 3x off.

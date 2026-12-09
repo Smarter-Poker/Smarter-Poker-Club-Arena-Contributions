@@ -30,17 +30,14 @@ const methods = [
   'presentBust',
   'bustEvidencePrefetch',
   'bustGuardPrefetch',
-].map(
-  (name) => {
-    const method = manager?.members.find(
-      (n) =>
-        (ts.isMethodDeclaration(n) || ts.isGetAccessorDeclaration(n)) &&
-        n.name.getText(ast) === name
-    );
-    if (!method) throw new Error(`Actual method ${name} is missing`);
-    return method.getText(ast);
-  }
-);
+].map((name) => {
+  const method = manager?.members.find(
+    (n) =>
+      (ts.isMethodDeclaration(n) || ts.isGetAccessorDeclaration(n)) && n.name.getText(ast) === name
+  );
+  if (!method) throw new Error(`Actual method ${name} is missing`);
+  return method.getText(ast);
+});
 const deepestPlace = ast.statements.find(
   (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'deepestCanonicalPaidPlace'
 );

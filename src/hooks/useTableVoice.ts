@@ -11,14 +11,14 @@
  * ─────────────────────────────────────────
  * Two places need the same voice room at the same time: the controls in the
  * chat sheet header (which need `join`, `isMuted`, `error`) and the felt (which
- * needs `speakingPlayerIds` for the seat bubbles). If the hook owned the mesh,
+ * needs `speakingSeats` for the seat bubbles). If the hook owned the mesh,
  * mounting it twice would open the microphone twice and give every remote
  * player two copies of the local audio. So the mesh lives in a refcounted
  * registry keyed by table and player, and any number of components may call
  * this hook against the same table for exactly one mesh.
  *
  * That is what makes the TablePage wiring a one-liner: call this hook there for
- * `speakingPlayerIds` and hand them to `useSeatChatBubbles`. VoiceControls is
+ * `speakingSeats`, map them to the players it shows there, and hand them to `useSeatChatBubbles`. VoiceControls is
  * already calling it; the second call is a subscriber, not a second room.
  */
 
@@ -36,7 +36,7 @@ import {
 } from '../services/VoiceSignalService';
 
 /** Stable empty array, so a table with voice off never re-renders its consumers. */
-const NO_SPEAKERS: string[] = [];
+const NO_SPEAKERS: number[] = [];
 const NO_PEERS: Record<string, VoicePeerState> = {};
 
 const IDLE_STATE: VoiceSessionState = {
@@ -44,7 +44,8 @@ const IDLE_STATE: VoiceSessionState = {
   isJoined: false,
   isMuted: true,
   isTransmitting: false,
-  speakingPlayerIds: NO_SPEAKERS,
+  speakingSeats: NO_SPEAKERS,
+  seat: 0,
   peerStates: NO_PEERS,
   error: null,
   status: 'idle',
@@ -72,9 +73,13 @@ export interface UseTableVoiceResult {
   isTransmitting: boolean;
   /**
    * Everyone audible right now. Referentially STABLE while the set is unchanged
-   * - hand it straight to `useSeatChatBubbles({ speakingPlayerIds })`.
+   * - map each seat to the player the felt shows there, then hand those ids
+   * to `useSeatChatBubbles({ speakingPlayerIds })`. Seats, never account ids:
+   * the voice room does not carry who a peer is (review E2).
    */
-  speakingPlayerIds: string[];
+  speakingSeats: number[];
+  /** This player's own seat, 0 until known. */
+  seat: number;
   peerStates: Record<string, VoicePeerState>;
   error: VoiceError | null;
   status: VoiceStatus;
@@ -165,7 +170,8 @@ export function useTableVoice(options: UseTableVoiceOptions = {}): UseTableVoice
     isJoined: state.isJoined,
     isMuted: state.isMuted,
     isTransmitting: state.isTransmitting,
-    speakingPlayerIds: state.speakingPlayerIds,
+    speakingSeats: state.speakingSeats,
+    seat: state.seat,
     peerStates: state.peerStates,
     error: state.error,
     status: state.status,

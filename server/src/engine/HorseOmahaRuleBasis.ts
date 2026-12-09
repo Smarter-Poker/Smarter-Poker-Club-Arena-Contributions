@@ -319,11 +319,13 @@ export const OMAHA_OPTION_BASIS: Readonly<Record<string, OmahaRuleBasis>> = Obje
   omahaDeepTurnRealizationIsDynamic: FACING_BET_EV,
   omahaRiverCheckedTurnBetReadsHisLineFrequency: FACING_BET_EV,
   omahaFacingBetOwnRecordPricesBothWays: FACING_BET_EV,
+  omahaFacingBetOwnRecordPosteriorPrices: FACING_BET_EV,
   omahaFlopPressureCapIsPriced: FACING_BET_EV,
   omahaBareOverpairContinuationIsPeoplePriced: FACING_BET_EV,
   omahaGiveUpPricedTurnCallIsAtIndifference: FACING_BET_EV,
   omahaTurnCheckedFlopRecordIsLineCell: FACING_BET_EV,
   omahaTurnBetPriorIsPotTypeSplit: FACING_BET_EV,
+  omahaPeopleTablesArePerPlayer: FACING_BET_EV,
   omahaCheapCallEquityIsNodeKeyed: {
     kind: 'priced',
     range: 'no new range: the token-call bar keeps the range model it already prices against',
@@ -1029,6 +1031,10 @@ export const OMAHA_OPTION_BASIS: Readonly<Record<string, OmahaRuleBasis>> = Obje
     'owner_game_rule',
     'the owner VPIP floor (a game rule, not strategy)'
   ),
+  plo6EquityBudgetIsMeasured: exempt(
+    'other_game',
+    'PLO6, tournaments or hi-lo: outside PLO4/PLO5 cash'
+  ),
   plo6FacingBetIsPriced: exempt('other_game', 'PLO6, tournaments or hi-lo: outside PLO4/PLO5 cash'),
   plo6FacingBetIsPricedV2: {
     kind: 'priced',
@@ -1041,11 +1047,26 @@ export const OMAHA_OPTION_BASIS: Readonly<Record<string, OmahaRuleBasis>> = Obje
     price:
       'two-way EV(call) and river EV(raise) against the pot after projected rake and jackpot deduction',
   },
+  plo6FacingBetIsLinePriced: {
+    kind: 'priced',
+    range:
+      'the bettor line range: top valueShare of unseen six-card holdings by made score with weight 1 - priorBluff and the rest with priorBluff, both from the public line (plo6V2Spot); every other live opponent the top min(0.6, 2 x valueShare); no people-measured cell qualifies (concentration rule)',
+    equity:
+      'node-seeded sample: river exact per holding set (40,000 holdings heads-up), turn over one sampled river card (HorsePlo6FacingBetLinePriced.ts)',
+    realization:
+      'river showdown; turn 0.9 out of position with chips behind (unmeasured), 1 otherwise',
+    price:
+      'call / (winnable pot + call); a change only outside a band of max(0.01, 2 x the estimate standard error)',
+  },
   plo6ManiacPriceRefusalToRangePlay: exempt(
     'other_game',
     'PLO6, tournaments or hi-lo: outside PLO4/PLO5 cash'
   ),
   plo6NoMultiwayBetWithWeakMadeHand: exempt(
+    'other_game',
+    'PLO6, tournaments or hi-lo: outside PLO4/PLO5 cash'
+  ),
+  plo6RiverBluffIsPricedOnPeopleFolds: exempt(
     'other_game',
     'PLO6, tournaments or hi-lo: outside PLO4/PLO5 cash'
   ),
@@ -1228,6 +1249,9 @@ export const OMAHA_REFERENCE_RULE_BASIS: Readonly<Record<string, OmahaRuleBasis>
   omaha_own_record_both_ways_read: FACING_BET_EV,
   omaha_own_record_both_ways_folded: FACING_BET_EV,
   omaha_own_record_both_ways_called: FACING_BET_EV,
+  omaha_own_record_posterior_read: FACING_BET_EV,
+  omaha_own_record_posterior_folded: FACING_BET_EV,
+  omaha_own_record_posterior_called: FACING_BET_EV,
   omaha_flop_pressure_cap_priced: FACING_BET_EV,
   omaha_bare_overpair_people_priced: FACING_BET_EV,
   omaha_bare_overpair_people_priced_call: FACING_BET_EV,
@@ -1242,6 +1266,8 @@ export const OMAHA_REFERENCE_RULE_BASIS: Readonly<Record<string, OmahaRuleBasis>
   omaha_turn_pot_prior_record_read: FACING_BET_EV,
   omaha_turn_pot_paired_realization_read: FACING_BET_EV,
   omaha_turn_pot_prior_call: FACING_BET_EV,
+  // omahaPeopleTablesArePerPlayer (2026-12-08): the per-hand receipt of the decision frame (the per-player tables changed it)
+  omaha_people_tables_per_player_changed: FACING_BET_EV,
   omaha_flop_pressure_cap_priced_call: FACING_BET_EV,
   omaha_flop_pressure_cap_priced_fold: FACING_BET_EV,
   omaha_flop_people_priced_equity: FACING_BET_EV,

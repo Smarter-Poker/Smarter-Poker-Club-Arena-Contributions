@@ -33,6 +33,8 @@
  *  the middle : bottom split.
  * Identity never enters: the same arithmetic for every bettor; only the data is people-only.
  */
+// omahaPeopleTablesArePerPlayer: the table comes through the one door (the per-player one inside the option's frame)
+import { omahaFacingBetPeopleTable } from './HorseOmahaPeopleTables.js';
 import { noteFire } from './BrainTelemetry.js';
 import { opponentWagerFrequencyPriorMeans, type OwfBridge } from './HorseOpponentWagerFrequency.js';
 import { omahaRiverPotCell, type OmahaRiverPotKey } from './HorseOmahaRiverPotPrior.js';
@@ -52,7 +54,6 @@ import {
   omahaTurnPotRecordReferenceKeyed,
   type OmahaTurnPotKey,
 } from './HorseOmahaTurnPotPrior.js';
-import { OMAHA_FACING_BET_PEOPLE_PRIOR_DATA } from './HorseOmahaFacingBetPeoplePrior.data.js';
 import { omahaBetSizeBucket } from './HorseOmahaFacingBetEv.js';
 import { omahaEquilibriumAnchor } from './HorseOmahaEquilibriumAnchor.js';
 import {
@@ -190,7 +191,7 @@ export function omahaPeoplePriorCell(
     );
     if (h) return h.share === null ? { n: 0, share: null } : { n: h.n, share: h.share };
   }
-  const table = OMAHA_FACING_BET_PEOPLE_PRIOR_DATA.bluff[street][multiway ? 'mw' : 'hu'] as Record<
+  const table = omahaFacingBetPeopleTable().bluff[street][multiway ? 'mw' : 'hu'] as Record<
     string,
     Cell
   >;
@@ -209,7 +210,7 @@ export function omahaPeopleRiverRegionCell(
   isRaise: boolean,
   multiway: boolean
 ): { n: number; core: number; middle: number; bottom: number } | null {
-  const table = OMAHA_FACING_BET_PEOPLE_PRIOR_DATA.riverRegions[multiway ? 'mw' : 'hu'] as Record<
+  const table = omahaFacingBetPeopleTable().riverRegions[multiway ? 'mw' : 'hu'] as Record<
     string,
     RegCell
   >;
@@ -236,9 +237,10 @@ export function omahaPeopleNonTop20(
     );
     if (h) return h.nonTop20;
   }
-  const table = OMAHA_FACING_BET_PEOPLE_PRIOR_DATA.nonTop20[street][
-    multiway ? 'mw' : 'hu'
-  ] as Record<string, Cell>;
+  const table = omahaFacingBetPeopleTable().nonTop20[street][multiway ? 'mw' : 'hu'] as Record<
+    string,
+    Cell
+  >;
   const b = isRaise ? 'raise' : omahaBetSizeBucket(potFrac);
   const c = table[b === 'over' ? 'big' : b];
   if (!c || !(c.n > 0) || c.share === null || !(c.share > 0) || !(c.share < 1)) return null;
@@ -514,7 +516,7 @@ export function omahaPeopleFlopCell(
     );
     if (h) return h;
   }
-  const table = OMAHA_FACING_BET_PEOPLE_PRIOR_DATA.flop[multiway ? 'mw' : 'hu'] as Record<
+  const table = omahaFacingBetPeopleTable().flop[multiway ? 'mw' : 'hu'] as Record<
     string,
     FlopCell
   >;

@@ -1320,6 +1320,13 @@
       "prefixes": ["omaha_flop_people_priced_equity"],
       "unlessOn": []
     },
+    "plo6EquityBudgetIsMeasured": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": ["plo6_equity_budget_measured"],
+      "prefixes": ["plo6_equity_budget_measured"],
+      "unlessOn": []
+    },
     "omahaCheapCallEquityIsNodeKeyed": {
       "releaseDefault": "off",
       "source": "declared",
@@ -1484,6 +1491,13 @@
       "prefixes": ["omaha_own_record_both_ways_"],
       "unlessOn": []
     },
+    "omahaFacingBetOwnRecordPosteriorPrices": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["omaha_own_record_posterior_"],
+      "unlessOn": []
+    },
     "omahaFacingBetFieldIsJoint": {
       "releaseDefault": "off",
       "source": "declared",
@@ -1512,11 +1526,25 @@
       "prefixes": ["omaha_turn_checked_flop_record_"],
       "unlessOn": []
     },
+    "omahaPeopleTablesArePerPlayer": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": ["omaha_people_tables_per_player_changed"],
+      "prefixes": ["omaha_people_tables_per_player_"],
+      "unlessOn": []
+    },
     "omahaTurnBetPriorIsPotTypeSplit": {
       "releaseDefault": "off",
       "source": "declared",
       "keys": [],
       "prefixes": ["omaha_turn_pot_"],
+      "unlessOn": []
+    },
+    "plo6RiverBluffIsPricedOnPeopleFolds": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": ["plo6_river_bluff_priced_on_people_folds"],
+      "prefixes": ["plo6_river_bluff_priced_on_people_folds"],
       "unlessOn": []
     },
     "omahaRecordReadsItsOwnCell": {
@@ -2491,6 +2519,20 @@
       "prefixes": [],
       "unlessOn": []
     },
+    "plo6FacingBetIsLinePriced": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": [
+        "plo6_facing_bet_line_priced_called",
+        "plo6_facing_bet_line_priced_folded",
+        "plo6_facing_bet_line_priced_paired_fold_not_run",
+        "plo6_facing_bet_line_priced_raise_folded",
+        "plo6_facing_bet_line_priced_raise_to_call",
+        "plo6_facing_bet_line_priced_river_nut_rule_not_run"
+      ],
+      "prefixes": [],
+      "unlessOn": []
+    },
     "plo6FacingBetIsPricedV2": {
       "releaseDefault": "off",
       "source": "ledger",
@@ -3019,6 +3061,21 @@
         "holdem_facing_bet_two_sided_unpriced"
       ],
       "prefixes": ["holdem_facing_bet_two_sided_"],
+      "unlessOn": []
+    },
+    "holdemFacingBetIsPlannedOnOwnEvidence": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": [
+        "holdem_own_evidence_call",
+        "holdem_own_evidence_direction_holds",
+        "holdem_own_evidence_fold",
+        "holdem_own_evidence_record_read",
+        "holdem_own_evidence_stands",
+        "holdem_own_evidence_unpriced",
+        "holdem_own_evidence_unread"
+      ],
+      "prefixes": [],
       "unlessOn": []
     },
     "holdemCashAdaptationParityIsPriced": {

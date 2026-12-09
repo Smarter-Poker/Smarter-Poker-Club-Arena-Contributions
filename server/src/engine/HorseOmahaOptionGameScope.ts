@@ -153,6 +153,8 @@ export const OMAHA_OPTION_GAME_SCOPE_OPTIONS: readonly string[] = Object.freeze(
   'omahaRiverCheckedTurnBetReadsHisLineFrequency',
   // lead-16 regime-read 2026-12-08 (lead-15 PLO2SIDE design): PLO4/PLO5 cash, default OFF
   'omahaFacingBetOwnRecordPricesBothWays',
+  // lead-16 regime-v2 2026-12-08 (version 2 of the line above): PLO4/PLO5 cash, default OFF
+  'omahaFacingBetOwnRecordPosteriorPrices',
   // PLO-OWNER lead-7 2026-11-26: PLO4/PLO5 cash, default OFF
   'omahaFlopPressureCapIsPriced',
   // lead-9 lane HU2 2026-11-27: PLO4/PLO5 cash, default OFF
@@ -162,6 +164,8 @@ export const OMAHA_OPTION_GAME_SCOPE_OPTIONS: readonly string[] = Object.freeze(
   'omahaTurnCheckedFlopRecordIsLineCell',
   // PLO-OWNER lead-12 worker RR-TURN 2026-12-01: PLO4/PLO5 cash, default OFF
   'omahaTurnBetPriorIsPotTypeSplit',
+  // PLO lead-16 worker people-tables 2026-12-08: PLO4/PLO5 cash, default OFF
+  'omahaPeopleTablesArePerPlayer',
   // PLO-OWNER lead-15 worker FIND15 2026-12-05: PLO4/PLO5 cash, default OFF
   'omahaCheapCallEquityIsNodeKeyed',
   // PLO-OWNER lead-13 worker KEYTYPE 2026-12-03: PLO4/PLO5 cash, default OFF

@@ -107,6 +107,10 @@ import {
   type TalkTable,
 } from './HorseTableTalk.js';
 import type { SeatedPlayer, TableInfo } from '../types.js';
+import {
+  ANONYMOUS_SENDER,
+  publicChannelSender,
+} from '../engine/presentation/publicChannelIdentity.js';
 
 const TABLE = '11111111-1111-4111-8111-111111111111';
 const HORSE_A = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
@@ -134,6 +138,7 @@ function table(over: Partial<TalkTable> = {}): TalkTable {
     isTournament: false,
     isDiamondCash: false,
     variant: 'nlh',
+    hidesIdentity: false,
     ...over,
   };
 }
@@ -497,7 +502,9 @@ describe('after a hand', () => {
     const folded = { ...lostHand(n), showdownResults: [], winners: [] };
     expect(await gestureAfterHand(folded)).toBe('thrown');
     const firstSeat = Number(
-      String((h.state.sends[0].payload.payload as { message: string }).message).match(/:(\d+)\]$/)![1]
+      String((h.state.sends[0].payload.payload as { message: string }).message).match(
+        /:(\d+)\]$/
+      )![1]
     );
     const firstUser = folded.seated.find((x) => x.seat === firstSeat)!.userId;
     const pick = detectAfterHand(folded);
@@ -670,7 +677,7 @@ describe('before an all in', () => {
   });
 
   it('throwItem names the receipt id as the throw id', async () => {
-    expect(await throwItem(TABLE, HORSE_A, 'horseshoe', 4)).toBe('thrown');
+    expect(await throwItem(TABLE, HORSE_A, 'horseshoe', 4, false)).toBe('thrown');
     const body = h.state.sends[0].payload.payload as { message: string; throwId: string };
     expect(body.message).toBe('[THROW:horseshoe:4]');
     expect(body.throwId).toBe(h.state.rpcCalls[0].args.p_request_id);
@@ -683,5 +690,70 @@ describe('nobody watching', () => {
     expect(await gestureAfterHand(lostHand(handThatRolls('lost')))).toBe('no_audience');
     expect(h.state.rpcCalls).toHaveLength(0);
     expect(h.state.sends).toHaveLength(0);
+  });
+});
+
+/**
+ * AN ANONYMOUS TABLE HEARS NO HORSE'S ACCOUNT ID (review E2, 2026-12-09).
+ * `table:<id>` is a public channel. A person's browser at an anonymous table
+ * sends `sender: 'anonymous'` (src/services/RoomService.ts wireSender); a horse
+ * is a player and gets exactly that rule from the engine.
+ */
+describe('a gesture at an anonymous table names no account', () => {
+  it('a throw and a reaction from a horse carry the anonymous sender and no account id', async () => {
+    let thrown = 0;
+    let reacted = 0;
+    for (let n = 1; n <= 200 && (thrown === 0 || reacted === 0); n++) {
+      _resetGesturesForTests();
+      h.state.sends.length = 0;
+      const out = await gestureAfterHand({ ...lostHand(n), table: table({ hidesIdentity: true }) });
+      if (out !== 'thrown' && out !== 'reacted') continue;
+      if (out === 'thrown') thrown++;
+      else reacted++;
+      expect(h.state.sends).toHaveLength(1);
+      const send = h.state.sends[0];
+      expect(send.payload.sender).toBe('anonymous');
+      const wire = JSON.stringify(send.payload);
+      for (const id of [HORSE_A, HORSE_B, HORSE_C, HUMAN]) expect(wire).not.toContain(id);
+    }
+    expect(thrown).toBeGreaterThan(0);
+    expect(reacted).toBeGreaterThan(0);
+  });
+
+  it('throwItem with the table hiding identity sends the anonymous sender', async () => {
+    expect(await throwItem(TABLE, HORSE_A, 'horseshoe', 4, true)).toBe('thrown');
+    expect(h.state.sends[0].payload.sender).toBe('anonymous');
+    // the charge and the hit record still bind the horse itself, server side
+    expect(h.state.rpcCalls[0].args.p_horse_id).toBe(HORSE_A);
+  });
+
+  it('the engine input reads the table row: anonymous or unreadable hides, a named table names', () => {
+    const seated = [
+      { user_id: HORSE_A, seat_number: 1, is_horse: true, username: 'p1' },
+      { user_id: HUMAN, seat_number: 3, is_horse: false, username: 'p3' },
+    ] as unknown as SeatedPlayer[];
+    const live = [
+      { seat: 1, user_id: HORSE_A, is_folded: false },
+      { seat: 3, user_id: HUMAN, is_folded: false },
+    ];
+    const base = { id: TABLE, big_blind: 2, max_players: 9, game_variant: 'nlh' };
+    const anon = { ...base, is_anonymous: true } as unknown as TableInfo;
+    const named = { ...base, is_anonymous: false } as unknown as TableInfo;
+    expect(
+      buildAllInGestureInput(anon, seated, HORSE_A, 9, false, live, 3, 40)?.table
+    ).toMatchObject({ hidesIdentity: true });
+    expect(
+      buildAllInGestureInput(named, seated, HORSE_A, 9, false, live, 3, 40)?.table
+    ).toMatchObject({ hidesIdentity: false });
+  });
+
+  it('the engine and the browser send the same anonymous sender under the same rule', () => {
+    const room = readFileSync(join(process.cwd(), '..', 'src/services/RoomService.ts'), 'utf8');
+    expect(room).toContain(`export const ANONYMOUS_SENDER = '${ANONYMOUS_SENDER}';`);
+    expect(room).toMatch(
+      /wireSender\(tableId: string, senderId: string\): string \{\s*return this\.anonymity\.get\(tableId\) === false \? senderId : ANONYMOUS_SENDER;/
+    );
+    expect(publicChannelSender(HORSE_A, true)).toBe(ANONYMOUS_SENDER);
+    expect(publicChannelSender(HORSE_A, false)).toBe(HORSE_A);
   });
 });

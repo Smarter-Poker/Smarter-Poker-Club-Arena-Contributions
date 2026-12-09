@@ -18,6 +18,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { isSatelliteEvent } from '../server/src/tournament/isSatelliteEvent';
 import { sliceMethod, sliceSqlStatement, sliceDollarQuoted } from './helpers/sourceWindow';
 
 const ROOT = join(__dirname, '..');
@@ -731,6 +732,30 @@ describe('a tournament pays every place or none', () => {
     expect(executableSql).not.toMatch(
       /DROP FUNCTION IF EXISTS public\.fn_backpay_hu_winner_shortfalls\(integer\) RESTRICT;/
     );
+  });
+
+  it.each([
+    { variant: 'Satellite' },
+    { tournament_type: 'satellite' },
+    { satellite_target_id: 'target' },
+    { satellite_target: 'target' },
+    { format_contract: 'seat-first-satellite-v1' },
+    { format_contract: 'mtt-v2', tournament_type: 'MTT', satellite_target: 'target' },
+  ])('each persisted satellite identity selects its settlement contract', (row) => {
+    expect(isSatelliteEvent(row)).toBe(true);
+  });
+
+  it('an ordinary event retains its contract when its title or advertised seats resemble a satellite', () => {
+    for (const row of [
+      null,
+      undefined,
+      {},
+      { variant: 'freezeout', satellite_seats: 19 },
+      { format_contract: 'mtt-v2', name: 'Satellite Reunion' },
+      { satellite_target: '' },
+    ]) {
+      expect(isSatelliteEvent(row)).toBe(false);
+    }
   });
 
   it('satellites and final-table deals are rejected by both place RPCs and bypass the normal gate', () => {

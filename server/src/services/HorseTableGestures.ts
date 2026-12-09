@@ -71,6 +71,7 @@ import { readHorsePostModeGate, TABLE_GESTURES_MODE } from './HorseTableTalkGate
 import { humanBeat, humanBeatMs } from './horsePacing.js';
 import { personalPool, personalThrowChance } from './horseVoiceStyle.js';
 import type { SeatedPlayer, TableInfo } from '../types.js';
+import { publicChannelSender } from '../engine/presentation/publicChannelIdentity.js';
 import {
   hasAudience,
   speakAsTheyShove,
@@ -368,7 +369,9 @@ export function detectAfterHand(
       // anyone else it beat is available (Dan 2026-11-13).
       const hit = recentlyHit(horse.userId);
       const fresh = allBeaten.filter((s) => !hit.has(s.userId));
-      const beaten = (fresh.length > 0 ? fresh : allBeaten).map((s) => s.seat).sort((a, b) => a - b);
+      const beaten = (fresh.length > 0 ? fresh : allBeaten)
+        .map((s) => s.seat)
+        .sort((a, b) => a - b);
       const targetSeat =
         beaten[personaHash(`${horse.userId}|${input.handNumber}|won|target`) % beaten.length];
       out.push({ moment: 'won', horse, targetSeat });
@@ -430,7 +433,11 @@ function noteGesture(tableId: string, horseId: string, now: number): void {
 const hitByHorse = new Map<string, Map<string, number>>();
 
 /** Remember who this horse just threw at, for REPEAT_TARGET_WINDOW_MS. */
-export function noteTargetHit(horseId: string, targetUserId: string | undefined, now: number): void {
+export function noteTargetHit(
+  horseId: string,
+  targetUserId: string | undefined,
+  now: number
+): void {
   if (!targetUserId) return;
   const hits = hitByHorse.get(horseId) ?? new Map<string, number>();
   hits.set(targetUserId, now);
@@ -472,9 +479,16 @@ export function _resetGesturesForTests(): void {
 // THE WIRE: exactly what a browser sends
 // ═══════════════════════════════════════════════════════════════════════════════
 
+/**
+ * The browser's wire, from the engine. `sender` follows the browser's own rule
+ * (RoomService.wireSender, review E2 2026-12-09): the horse's account id only
+ * at a table that names its players; at an anonymous table, or when the table
+ * could not be read, the same `anonymous` a person's browser sends there.
+ */
 async function broadcastChat(
   tableId: string,
   horseId: string,
+  hidesIdentity: boolean,
   message: string,
   throwId?: string
 ): Promise<boolean> {
@@ -484,7 +498,7 @@ async function broadcastChat(
     const receipt = await channel.httpSend('game_event', {
       type: 'CHAT',
       payload: { message, ...(throwId ? { throwId } : {}) },
-      sender: horseId,
+      sender: publicChannelSender(horseId, hidesIdentity),
       timestamp: Date.now(),
     });
     return receipt.success === true;
@@ -519,7 +533,8 @@ export async function throwItem(
   tableId: string,
   horseId: string,
   throwableId: string,
-  targetSeat: number
+  targetSeat: number,
+  hidesIdentity: boolean
 ): Promise<GestureOutcome> {
   const requestId = randomUUID();
   const { data, error } = await supabase.rpc('fn_horse_use_throwable', {
@@ -535,6 +550,7 @@ export async function throwItem(
   const sent = await broadcastChat(
     tableId,
     horseId,
+    hidesIdentity,
     `[THROW:${throwableId}:${targetSeat}]`,
     requestId
   );
@@ -571,9 +587,13 @@ export async function recordThrowTarget(
     }
     return (data as { success?: unknown } | null)?.success === true;
   } catch (err) {
-    reportError(err instanceof Error ? err : new Error(String(err)), 'HorseTableGestures.recordTarget', {
-      tableId,
-    });
+    reportError(
+      err instanceof Error ? err : new Error(String(err)),
+      'HorseTableGestures.recordTarget',
+      {
+        tableId,
+      }
+    );
     return false;
   }
 }
@@ -582,9 +602,15 @@ export async function sendReaction(
   tableId: string,
   horseId: string,
   glyph: string,
-  ownSeat: number
+  ownSeat: number,
+  hidesIdentity: boolean
 ): Promise<GestureOutcome> {
-  const sent = await broadcastChat(tableId, horseId, `[REACTION:${glyph}:${ownSeat}]`);
+  const sent = await broadcastChat(
+    tableId,
+    horseId,
+    hidesIdentity,
+    `[REACTION:${glyph}:${ownSeat}]`
+  );
   if (!sent)
     reportError(new Error('reaction broadcast unsent'), 'HorseTableGestures.unsent', { tableId });
   return sent ? 'reacted' : 'unsent';
@@ -630,14 +656,26 @@ export const gestureAfterHand = bindToProcessRoot(
           pool[
             personaHash(`${pick.horse.userId}|${input.handNumber}|after_hand|glyph`) % pool.length
           ];
-        return await sendReaction(input.table.tableId, pick.horse.userId, glyph, pick.horse.seat);
+        return await sendReaction(
+          input.table.tableId,
+          pick.horse.userId,
+          glyph,
+          pick.horse.seat,
+          input.table.hidesIdentity
+        );
       }
       noteTargetHit(
         pick.horse.userId,
         input.seated.find((x) => x.seat === pick.targetSeat)?.userId,
         Date.now()
       );
-      return await throwItem(input.table.tableId, pick.horse.userId, item, pick.targetSeat);
+      return await throwItem(
+        input.table.tableId,
+        pick.horse.userId,
+        item,
+        pick.targetSeat,
+        input.table.hidesIdentity
+      );
     } catch (err) {
       reportError(err, 'HorseTableGestures.afterHand', { tableId: input.table.tableId });
       return 'failed';
@@ -699,13 +737,25 @@ export const gestureBeforeAllIn = bindToProcessRoot(
           input.seated.find((x) => x.seat === input.targetSeat)?.userId,
           Date.now()
         );
-        return await throwItem(table.tableId, horse.userId, item, input.targetSeat);
+        return await throwItem(
+          table.tableId,
+          horse.userId,
+          item,
+          input.targetSeat,
+          table.hidesIdentity
+        );
       }
       const glyph =
         ALL_IN_REACTIONS[
           personaHash(`${horse.userId}|${handNumber}|reaction`) % ALL_IN_REACTIONS.length
         ];
-      return await sendReaction(table.tableId, horse.userId, glyph, horse.seat);
+      return await sendReaction(
+        table.tableId,
+        horse.userId,
+        glyph,
+        horse.seat,
+        table.hidesIdentity
+      );
     } catch (err) {
       reportError(err, 'HorseTableGestures.beforeAllIn', { tableId: input.table.tableId });
       return 'failed';

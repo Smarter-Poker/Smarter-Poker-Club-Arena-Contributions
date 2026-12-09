@@ -7,6 +7,10 @@ import {
 } from '../services/engineAlerts.js';
 import { orbitHandsOwed } from '../services/HorseBankTheWin.js';
 import { broadcastTimeBankActivation } from '../services/timeBankBroadcast.js';
+import {
+  tableMayHideIdentity,
+  timeBankActivationForPublicChannel,
+} from './presentation/publicChannelIdentity.js';
 import { signalPlayerTimeout } from '../services/playerTimeoutSignal.js';
 import { cashRakeScope } from '../config/cashRakePolicy.js';
 import { noteFire } from './BrainTelemetry.js';
@@ -836,6 +840,24 @@ export abstract class ServerTableEngineBase {
         this.seatedPlayers.map((p) => p.user_id)
       );
     }
+  }
+  /**
+   * The `time_bank_activated` payload as the PUBLIC `table:<id>` channel may
+   * carry it (review E2, 2026-12-09). That broadcast bypasses the hub and its
+   * alias book, so at an anonymous table (or before the table row is known) it
+   * carries the seat's per-table alias and seat number instead of the account
+   * id. Unchanged at an ordinary table. Every seat alike; never reads horse status.
+   */
+  protected timeBankActivationForPublicChannel<T extends { player_id?: unknown }>(
+    payload: T,
+    userId: string,
+    seat: number | null | undefined
+  ) {
+    const anonymous =
+      tableMayHideIdentity(this.tableInfo) || this.hub?.isAnonymous?.(this.tableId) === true;
+    if (anonymous) this.syncSeatAliases();
+    const alias = anonymous ? (this.hub?.publicAliasOf?.(this.tableId, userId) ?? null) : null;
+    return timeBankActivationForPublicChannel(payload, { anonymous, alias, seat });
   }
   /** Taps and committed buy-ins shown before the hand boundary adopts them (SeatArrivalDisplay). */
   protected readonly seatArrivals = new SeatArrivalDisplay();
@@ -11854,15 +11876,22 @@ export abstract class ServerTableEngineBase {
       const automatic = event.activationCause === 'automatic';
       this.detachTableWork(
         'broadcastTimeBankActivation',
-        broadcastTimeBankActivation(this.tableId, {
-          player_id: event.playerId,
-          table_id: this.tableId,
-          additional_seconds: event.secondsGranted,
-          auto_activated: automatic,
-          uses_remaining: event.usesRemaining,
-          ...(automatic ? {} : { total_remaining: event.totalRemaining }),
-          unlimited_activations: event.unlimitedActivations === true,
-        })
+        broadcastTimeBankActivation(
+          this.tableId,
+          this.timeBankActivationForPublicChannel(
+            {
+              player_id: event.playerId,
+              table_id: this.tableId,
+              additional_seconds: event.secondsGranted,
+              auto_activated: automatic,
+              uses_remaining: event.usesRemaining,
+              ...(automatic ? {} : { total_remaining: event.totalRemaining }),
+              unlimited_activations: event.unlimitedActivations === true,
+            },
+            event.playerId,
+            event.seat as number | undefined
+          )
+        )
       );
       if (
         event.unlimitedActivations !== true &&

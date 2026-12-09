@@ -147,6 +147,7 @@ function table(over: Partial<TalkTable> = {}): TalkTable {
     isTournament: false,
     isDiamondCash: false,
     variant: 'nlh',
+    hidesIdentity: false,
     ...over,
   };
 }

@@ -6097,6 +6097,25 @@ export class HorseMind {
     };
   }
 
+  /**
+   * plo6RiverBluffIsPricedOnPeopleFolds (plo6-bluff 2026-12-08): his own public answers to river aggression (folds,
+   * answers) in the decision's read scope, unshrunk, with the scope's population fold rate to read them against
+   * (SCOPED_SHRINK_PRIOR; the Omaha short-handed rate outside a decision scope). Null with no answer. Public actions
+   * only; the same read for every player.
+   */
+  static riverBetFoldRecordOf(id: string): { folds: number; opps: number; prior: number } | null {
+    const s = this.readStats(id, false);
+    if (!s) return null;
+    const opps = Number(s.riverBetOpps);
+    const folds = Number(s.riverBetFolds);
+    if (!Number.isFinite(opps) || !Number.isFinite(folds) || !(opps > 0) || folds < 0) return null;
+    const scoped = this.decisionScope
+      ? SCOPED_SHRINK_PRIOR[this.decisionScope]?.riverBetFolds
+      : undefined;
+    const prior = scoped ?? SCOPED_SHRINK_PRIOR['omaha:short']?.riverBetFolds ?? 0.65;
+    return { folds: Math.min(folds, opps), opps, prior };
+  }
+
   static riverFoldRate(id: string): number | null {
     const s = this.readStats(id);
     if (!s || s.riverBetOpps < 8) return null;

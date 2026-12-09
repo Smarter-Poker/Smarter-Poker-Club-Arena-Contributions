@@ -6,6 +6,10 @@
  *
  *   sql <fromISO> <toISO>                                   prints the SELECT-only pull (public actions; no hole card)
  *   fit --in <dir>[,<dir>...] --out <tables.json> --version <label>
+ *   fit --export <export.json,...> --per-player-out <HorseOmahaMultiwayRiverFold.perPlayer.data.ts> [--out <json>]
+ *       (omahaPeopleTablesArePerPlayer, PLO lead-16 2026-12-08: the rows of
+ *       server/scripts/omaha-facing-bet-people-prior-export.sql, and the same cells fitted over PEOPLE, the answering
+ *       person counted once, PLO4 and PLO5 pooled per person, through server/scripts/omaha-people-tables-per-player.mjs)
  *
  * A pull file is the JSON array the SELECT returns. No column carries a hole card: the fit reads public actions only.
  * One answer per PERSON per spot: a river with nothing wagered yet, a first wager B into P made with two or more
@@ -18,6 +22,8 @@
  * indifferent when all N fold B / (P + B) of the time, so each folds (B / (P + B)) ^ (1 / N).
  */
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { PerPlayerLedger } from './people-per-player-fit-lib.mjs';
+import { readExportFiles, toMultiwayPullRow } from './people-export-rows.mjs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -91,6 +97,7 @@ export function multiwayRiverAnswers(row) {
         if (horse.get(u) !== true && a[4] !== 'horse_policy')
           out.push({
             gv,
+            u,
             field: open.field,
             line: turnWager ? 'bet' : 'chk',
             size: sizeCell(open.ratio),
@@ -132,6 +139,22 @@ export function multiwayRiverAnswers(row) {
     }
   }
   return out;
+}
+
+/** omahaPeopleTablesArePerPlayer: the same answers by the answering PERSON (in memory only), games pooled. */
+export function multiwayRiverFoldLedger(rows) {
+  const L = new PerPlayerLedger();
+  const seen = new Set();
+  for (const row of rows) {
+    if (seen.has(row.id)) continue;
+    seen.add(row.id);
+    for (const x of multiwayRiverAnswers(row)) {
+      const f = { n: 1, fold: x.fold ? 1 : 0, raise: x.raise ? 1 : 0, eq: x.eq };
+      L.add(`${x.field}|${x.line}|${x.size}`, x.u, f);
+      L.add(`${x.field}|all|${x.size}`, x.u, f);
+    }
+  }
+  return L;
 }
 
 export function multiwayRiverFoldFit(rows, version) {
@@ -180,14 +203,29 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   if (argv[0] === 'sql') console.log(multiwayRiverFoldSql(argv[1], argv[2]));
   else if (argv[0] === 'fit') {
     const rows = [];
+    if (arg('export'))
+      for (const r of readExportFiles(String(arg('export')).split(',')))
+        rows.push(toMultiwayPullRow(r));
     for (const dir of String(arg('in', '')).split(',').filter(Boolean))
       for (const f of readdirSync(dir)
         .filter((x) => x.endsWith('.json'))
         .sort())
         for (const r of JSON.parse(readFileSync(join(dir, f), 'utf8'))) rows.push(r);
     const t = multiwayRiverFoldFit(rows, arg('version', 'dev'));
-    writeFileSync(arg('out'), JSON.stringify(t, null, 2) + '\n');
+    if (arg('out')) writeFileSync(arg('out'), JSON.stringify(t, null, 2) + '\n');
     console.log(t.source, Object.keys(t.cells).length, 'cells');
+    if (arg('per-player-out')) {
+      const { writeAnswerTablePerPlayer } =
+        await import('../../server/scripts/omaha-people-tables-per-player.mjs');
+      writeAnswerTablePerPlayer(
+        multiwayRiverFoldLedger(rows),
+        arg('per-player-out'),
+        'OMAHA_MULTIWAY_RIVER_FOLD_PER_PLAYER',
+        'scripts/ops/omaha-multiway-river-fold-fit.mjs',
+        'HorseOmahaMultiwayRiverBluff.ts',
+        t.source
+      );
+    }
   } else {
     console.error('usage: sql <from> <to> | fit --in <dir,dir> --out <json> --version <label>');
     process.exit(2);

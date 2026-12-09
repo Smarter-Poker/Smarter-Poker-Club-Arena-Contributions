@@ -417,6 +417,10 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['turn', 'river']),
   }),
+  omahaFacingBetOwnRecordPosteriorPrices: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['turn', 'river']),
+  }),
   omahaMultiwayCallNeedsNutShare: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['flop', 'turn', 'river']),
@@ -435,6 +439,10 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
   }),
   // lead-15 FIND15 2026-12-05: token-price facing-bet equity on a node-keyed stream (PLO4/PLO5, every postflop street)
   omahaCheapCallEquityIsNodeKeyed: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['flop', 'turn', 'river']),
+  }),
+  omahaPeopleTablesArePerPlayer: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['flop', 'turn', 'river']),
   }),
@@ -673,6 +681,11 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
     ['nlh_cash', 'nlh_lightning'],
     ['turn', 'river']
   ),
+  // 2026-12-08 PLO lead-16 holdem-honest-v2: the facing bet or raise priced on the bettor's own evidence, turn planned
+  holdemFacingBetIsPlannedOnOwnEvidence: holdemStage(
+    ['nlh_cash', 'nlh_lightning'],
+    ['turn', 'river']
+  ),
   // 2026-12-06 NLH cash Wave-2 adaptation parity: preflop EV light 3-bet, all-lines turn bluffs, elasticity, small-bet,
   // deep turn realization and seat-relative IP/OOP aggression
   holdemCashAdaptationParityIsPriced: holdemStage(
@@ -714,7 +727,9 @@ export const OPTION_SHADOW_STAGE_UNSTAGED: Readonly<Record<string, string>> = Ob
   omahaBlockerBluffIsPriced: PREDATES,
   omahaPricedInLightning: PREDATES,
   plo6ManiacPriceRefusalToRangePlay: PLO6,
+  plo6RiverBluffIsPricedOnPeopleFolds: PLO6,
   plo6FacingBetIsPricedV2: PLO6,
+  plo6FacingBetIsLinePriced: PLO6,
   holdemRiverFullHouseValueIsPriced: PREDATES,
   huBbDefendsUnreadToPrice: PREDATES,
 });

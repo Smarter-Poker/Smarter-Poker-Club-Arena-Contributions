@@ -176,13 +176,20 @@ def compile_dockerignore(content: str) -> list[re.Pattern[str]]:
     return patterns
 
 
+# The patterns are fixed for this single-commit invocation. Remember each
+# directory prefix once across every file and overlapping COPY source.
+ignored_prefixes: dict[str, bool] = {}
+
+
 def is_ignored(rel: str, compiled: list[re.Pattern[str]]) -> bool:
     if not compiled:
         return False
     parts = rel.split("/")
     for end in range(1, len(parts) + 1):
         candidate = "/".join(parts[:end])
-        if any(rx.match(candidate) for rx in compiled):
+        if candidate not in ignored_prefixes:
+            ignored_prefixes[candidate] = any(rx.match(candidate) for rx in compiled)
+        if ignored_prefixes[candidate]:
             return True
     return False
 

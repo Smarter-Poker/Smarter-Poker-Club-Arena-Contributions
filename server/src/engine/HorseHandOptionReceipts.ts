@@ -35,6 +35,8 @@
  */
 export const HAND_OPTION_RULE_RECEIPTS = {
   omaha_people_prior_changed: 'omahaFacingBetPriorIsPeopleMeasured',
+  // omahaPeopleTablesArePerPlayer (lead-16 2026-12-08): the decision with the option off, compared in HorseLogic.decide
+  omaha_people_tables_per_player_changed: 'omahaPeopleTablesArePerPlayer',
   omaha_turn_line_prior_changed: 'omahaTurnFacingBetPriorIsLineSplit',
   omaha_mw_river_people_prior_changed: 'omahaMultiwayRiverBetPriorIsPeopleMeasured',
   omaha_hidden_give_up_priced_call: 'omahaHiddenBetsArePricedAsGiveUps',
@@ -65,8 +67,10 @@ export const HAND_OPTION_RULE_RECEIPTS = {
   horse_slowplay_priced_checked: 'horseSlowplayIsPriced',
   horse_slowplay_priced_bet: 'horseSlowplayIsPriced',
   omaha_token_call_equity_node_keyed: 'omahaCheapCallEquityIsNodeKeyed',
+  plo6_equity_budget_measured: 'plo6EquityBudgetIsMeasured',
   holdem_river_people_prior_call: 'holdemRiverFacingBetPriorIsPeopleMeasured',
   omaha_thin_value_priced_bet: 'omahaThinValueBetIsPricedOnContinuingRange',
+  plo6_river_bluff_priced_on_people_folds: 'plo6RiverBluffIsPricedOnPeopleFolds',
   omaha_thin_value_priced_check: 'omahaThinValueBetIsPricedOnContinuingRange',
   omaha_value_roll_priced_bet: 'omahaValueRollIsPriced',
   omaha_value_roll_priced_check: 'omahaValueRollIsPriced',
@@ -101,6 +105,9 @@ export const HAND_OPTION_RULE_RECEIPTS = {
   // 2026-12-08 lead-16 regime-read: the recent-record band turned the served heads-up turn/river call or fold
   omaha_own_record_both_ways_called: 'omahaFacingBetOwnRecordPricesBothWays',
   omaha_own_record_both_ways_folded: 'omahaFacingBetOwnRecordPricesBothWays',
+  // 2026-12-08 lead-16 regime-v2: his last shown bets' posterior turned the served heads-up turn/river call or fold
+  omaha_own_record_posterior_called: 'omahaFacingBetOwnRecordPosteriorPrices',
+  omaha_own_record_posterior_folded: 'omahaFacingBetOwnRecordPosteriorPrices',
   // 2026-12-06 horse-recency-wave2: per-hand receipts for the five wave 2 adaptation options
   omaha_small_bet_range_protected_changed: 'omahaSmallBetRangeIsProtected',
   omaha_hud_recency_changed: 'omahaHudReadsAreRecencyBlended',
@@ -112,6 +119,9 @@ export const HAND_OPTION_RULE_RECEIPTS = {
   // 2026-12-06 NLH cash Burls / Wave-2 parity: per-hand receipts for two-sided facing-bet/raise defence & adaptation parity
   holdem_facing_bet_two_sided_fold: 'holdemFacingBetIsTwoSidedAndRecencyPriced',
   holdem_facing_bet_two_sided_call: 'holdemFacingBetIsTwoSidedAndRecencyPriced',
+  // PLO lead-16 holdem-honest-v2 2026-12-08: the facing bet priced on the bettor's own evidence (call -> fold, fold -> call)
+  holdem_own_evidence_call: 'holdemFacingBetIsPlannedOnOwnEvidence',
+  holdem_own_evidence_fold: 'holdemFacingBetIsPlannedOnOwnEvidence',
   holdem_cash_adaptation_parity_preflop_changed: 'holdemCashAdaptationParityIsPriced',
   holdem_cash_adaptation_parity_turn_bluff_bet: 'holdemCashAdaptationParityIsPriced',
   holdem_cash_adaptation_parity_opening_changed: 'holdemCashAdaptationParityIsPriced',
@@ -134,12 +144,16 @@ export const HAND_OPTION_RULE_RECEIPTS = {
   owf_omaha_fold: 'opponentWagerFrequencyPricesTheCall',
   owf_holdem_call: 'opponentWagerFrequencyPricesTheCall',
   owf_holdem_fold: 'opponentWagerFrequencyPricesTheCall',
+  // PLO lead-16 plo6-facing 2026-12-08: PLO6 turn/river facing-bet price against the bettor line (and the V58/V59 /
+  // paired-board folds standing aside for it)
+  plo6_facing_bet_line_priced_changed: 'plo6FacingBetIsLinePriced',
 } as const;
 
 export const HAND_OPTION_RECEIPT_OPTIONS = [
   'holdemTournamentAllInCallIsPriced',
   'cashDefenceTrimColdCalls',
   'omahaFacingBetPriorIsPeopleMeasured',
+  'omahaPeopleTablesArePerPlayer',
   'omahaTurnFacingBetPriorIsLineSplit',
   'omahaMultiwayRiverBetPriorIsPeopleMeasured',
   'omahaHiddenBetsArePricedAsGiveUps',
@@ -164,8 +178,10 @@ export const HAND_OPTION_RECEIPT_OPTIONS = [
   'holdemTournamentFirstBetIsPricedOnPeople',
   'horseSlowplayIsPriced',
   'omahaCheapCallEquityIsNodeKeyed',
+  'plo6EquityBudgetIsMeasured',
   'holdemRiverFacingBetPriorIsPeopleMeasured',
   'omahaThinValueBetIsPricedOnContinuingRange',
+  'plo6RiverBluffIsPricedOnPeopleFolds',
   'omahaValueRollIsPriced',
   'omahaReraisedFlopFoldIsPriced',
   'omahaBombPotFacingBetIsPriced',
@@ -183,6 +199,8 @@ export const HAND_OPTION_RECEIPT_OPTIONS = [
   'omahaRiverOpeningIsRecencyAndRaisePriced',
   // 2026-12-08 lead-16 regime-read: the recent-record band's call or fold
   'omahaFacingBetOwnRecordPricesBothWays',
+  // 2026-12-08 lead-16 regime-v2: the posterior's call or fold
+  'omahaFacingBetOwnRecordPosteriorPrices',
   'omahaSmallBetRangeIsProtected',
   'omahaHudReadsAreRecencyBlended',
   'omahaDeepTurnRealizationIsDynamic',
@@ -190,6 +208,8 @@ export const HAND_OPTION_RECEIPT_OPTIONS = [
   'omahaSeatRelativeAggressionIsPriced',
   'holdemPremiumFourBetIsOneSize',
   'holdemFacingBetIsTwoSidedAndRecencyPriced',
+  // PLO lead-16 holdem-honest-v2 2026-12-08: the successor, priced on the bettor's own evidence
+  'holdemFacingBetIsPlannedOnOwnEvidence',
   'holdemCashAdaptationParityIsPriced',
   'holdemTournamentPostflopParityIsPriced',
   'holdemTournamentShortStackAndBountyIsPriced',
@@ -202,6 +222,7 @@ export const HAND_OPTION_RECEIPT_OPTIONS = [
   'opponentRecordIsOnePerPlayer',
   // lead-14 AGGREAD 2026-12-04: the two-sided wager-frequency price
   'opponentWagerFrequencyPricesTheCall',
+  'plo6FacingBetIsLinePriced',
 ] as const;
 export type HandOptionReceiptOption = (typeof HAND_OPTION_RECEIPT_OPTIONS)[number];
 

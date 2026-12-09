@@ -376,14 +376,17 @@ describe('exactly one side of every pair sends the offer', () => {
     // Both sides see the other appear in presence at the same instant. If both
     // offered, that is glare: a rollback at best and a wedged connection at
     // worst, and it is the single most common way a hand-rolled mesh fails.
+    // The order is the order of the two sessions' VOICE KEYS (review E2: the
+    // room never carries an account id), so the lower key offers.
+    const [offerer, answerer] = low.voiceKey < high.voiceKey ? [low, high] : [high, low];
     expect(offers).toHaveLength(1);
-    expect(offers[0].from).toBe('aaa-low');
-    expect(offers[0].to).toBe('zzz-high');
+    expect(offers[0].from).toBe(offerer.voiceKey);
+    expect(offers[0].to).toBe(answerer.voiceKey);
 
     // And the answer came back the other way, so the exchange completed.
     const answers = hub.sent.filter((m) => m.kind === 'answer');
     expect(answers).toHaveLength(1);
-    expect(answers[0].from).toBe('zzz-high');
+    expect(answers[0].from).toBe(answerer.voiceKey);
 
     low.destroy();
     high.destroy();
@@ -597,12 +600,12 @@ describe('every peer, track and channel is released', () => {
     await high.join();
     await flush();
 
-    expect(Object.keys(low.getState().peerStates)).toContain('zzz-high');
+    expect(Object.keys(low.getState().peerStates)).toContain(high.voiceKey);
 
     high.leave();
     await flush();
 
-    expect(Object.keys(low.getState().peerStates)).not.toContain('zzz-high');
+    expect(Object.keys(low.getState().peerStates)).not.toContain(high.voiceKey);
     expect(low.getState().isJoined).toBe(true);
     low.destroy();
   });
@@ -647,7 +650,7 @@ describe('every peer, track and channel is released', () => {
 // WHO IS TALKING
 // ═══════════════════════════════════════════════════════════════════════════════
 
-describe('speakingPlayerIds', () => {
+describe('speakingSeats', () => {
   it('holds the SAME array while the set has not changed', async () => {
     // Fake timers BEFORE the join: the level poller is an interval created
     // during join, and a timer scheduled on the real clock is not something
@@ -660,11 +663,11 @@ describe('speakingPlayerIds', () => {
     session.startTalking();
 
     vi.advanceTimersByTime(120);
-    const first = session.getState().speakingPlayerIds;
-    expect(first).toEqual(['user-1']);
+    const first = session.getState().speakingSeats;
+    expect(first).toEqual([3]);
 
     vi.advanceTimersByTime(120);
-    const second = session.getState().speakingPlayerIds;
+    const second = session.getState().speakingSeats;
 
     // useSeatChatBubbles and every memo hanging off it key on this identity. A
     // fresh array ten times a second describing the same one speaker would
@@ -683,7 +686,7 @@ describe('speakingPlayerIds', () => {
     streamLevels.set(stream, 0.9); // shouting at a muted mic
 
     vi.advanceTimersByTime(300);
-    expect(session.getState().speakingPlayerIds).toEqual([]);
+    expect(session.getState().speakingSeats).toEqual([]);
 
     session.destroy();
     vi.useRealTimers();
@@ -750,5 +753,62 @@ describe('VoiceControls', () => {
   it('renders nothing at all for an observer with no account', () => {
     const { container } = render(<VoiceControls tableId="table-1" userId="" />);
     expect(container.querySelector('.voice-controls')).toBeNull();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// NO ACCOUNT ID IN THE ROOM (review E2, 2026-12-09)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe('the voice room never carries an account id', () => {
+  const LOW = '00000000-0000-4000-8000-00000000000a';
+  const HIGH = 'ffffffff-ffff-4fff-8fff-fffffffffff0';
+
+  it('keys presence, signalling and peer state on random voice keys and announces only the seat', async () => {
+    db.seat = { seat_number: 2 };
+    const low = new TableVoiceSession('table-1', LOW);
+    expect(await low.join()).toBe(true);
+    db.seat = { seat_number: 5 };
+    const high = new TableVoiceSession('table-1', HIGH);
+    expect(await high.join()).toBe(true);
+    await flush();
+
+    expect(low.voiceKey).not.toBe(high.voiceKey);
+    const presence = hub.presenceState(`${VOICE_CHANNEL_PREFIX}table-1`);
+    expect(Object.keys(presence).sort()).toEqual([low.voiceKey, high.voiceKey].sort());
+    expect(presence[low.voiceKey]).toEqual([{ seat: 2, joinedAt: expect.any(Number) }]);
+    expect(presence[high.voiceKey]).toEqual([{ seat: 5, joinedAt: expect.any(Number) }]);
+    expect(hub.sent.length).toBeGreaterThan(0);
+
+    const everything = JSON.stringify({
+      presence,
+      sent: hub.sent,
+      lowPeers: low.getState().peerStates,
+      highPeers: high.getState().peerStates,
+    });
+    expect(everything).not.toContain(LOW);
+    expect(everything).not.toContain(HIGH);
+
+    low.destroy();
+    high.destroy();
+  });
+
+  it('lights the seat a speaking peer announced, not an account id', async () => {
+    db.seat = { seat_number: 2 };
+    const low = new TableVoiceSession('table-1', LOW);
+    await low.join();
+    db.seat = { seat_number: 5 };
+    const high = new TableVoiceSession('table-1', HIGH);
+    await high.join();
+    await flush();
+
+    // The peer's meter crossed the threshold just now.
+    (low as any).lastLoudAt.set(high.voiceKey, Date.now());
+    (low as any).sampleLevels();
+    expect(low.getState().speakingSeats).toEqual([5]);
+    expect(low.getState().seat).toBe(2);
+
+    low.destroy();
+    high.destroy();
   });
 });

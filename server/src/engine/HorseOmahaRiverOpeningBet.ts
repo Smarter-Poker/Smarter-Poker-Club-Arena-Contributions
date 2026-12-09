@@ -53,7 +53,7 @@
 import type { Card, HorseDecision, SeatPlayer } from '../types.js';
 import type { HorseGameStateV2 } from './HorseLogic.js';
 import { omahaSizingFoldElasticity } from './HorseOmahaSizingElasticity.js';
-import { omahaCardId, scoreOmahaHiPartial } from './HorseEval.js';
+import { createOmahaHiBoardScorer, omahaCardId, scoreOmahaHiPartial } from './HorseEval.js';
 import { PairSet, countHoldingsWithout } from './HorseOmahaFacingBetEv.js';
 import { omahaCardImpactAmounts, omahaCardImpactScope } from './HorseOmahaCardImpact.js';
 import { omahaNoCategoricalRulesInScope } from './HorseOmahaNoCategoricalRules.js';
@@ -225,12 +225,14 @@ export function omahaOpeningBinsOnBoard(
   hole: Card[],
   board: Card[],
   dead: Card[],
-  classify?: OmahaOpeningBinClassifier
+  classify?: OmahaOpeningBinClassifier,
+  /** plo6-bluff (2026-12-08): admit six hole cards (his holdings of six cards); only HorsePlo6RiverBluff asks. */
+  six = false
 ): OmahaRiverOpeningBins | null {
   if (!Array.isArray(hole) || !Array.isArray(board)) return null;
   if (board.length !== 4 && board.length !== 5) return null;
   const n = hole.length;
-  if (n !== 4 && n !== 5) return null;
+  if (n !== 4 && n !== 5 && !(six && n === 6)) return null;
   const boardKeys = new Set(board.map(ck));
   if (boardKeys.size !== board.length) return null;
   const U = DECK.filter((c) => !boardKeys.has(ck(c)));
@@ -245,11 +247,15 @@ export function omahaOpeningBinsOnBoard(
   const sc = new Float64Array(m * m);
   const two: Card[] = [U[0], U[0]];
   const uniq = new Set<number>();
+  // six cards (plo6-bluff): the board-precomputed scorer, bit-identical to scoreOmahaHiPartial
+  // (anOmahaHiFiveBoardScorerIsBitIdentical.law.test.ts), so the six-card price stays inside the cost law
+  const fast = six ? createOmahaHiBoardScorer() : null;
+  if (fast) fast.setBoard(board);
   for (let i = 0; i < m; i++)
     for (let j = i + 1; j < m; j++) {
       two[0] = U[i];
       two[1] = U[j];
-      const s = scoreOmahaHiPartial(two, board);
+      const s = fast ? fast.score(two) : scoreOmahaHiPartial(two, board);
       sc[i * m + j] = s;
       uniq.add(s);
     }
