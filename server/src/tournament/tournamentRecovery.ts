@@ -202,7 +202,7 @@ export async function recoverStuckCompletingTournaments(
 ): Promise<void> {
   try {
     const stuck = await readCompletingBoard<RecoveryTournament>(
-      'format_contract, id, name, status, payout_structure, variant, tournament_type, satellite_target_id, satellite_target, started_at',
+      'format_contract, id, name, status, payout_structure, variant, tournament_type, satellite_target, satellite_target_id, started_at',
       { tournamentId: onlyTournamentId }
     );
     if (!stuck) {
