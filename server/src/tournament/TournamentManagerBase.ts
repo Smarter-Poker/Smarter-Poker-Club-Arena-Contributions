@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from './isSatelliteEvent.js';
 import { startsFreshAfterDemandHold } from './demandHoldStarts.js';
 import { DiamondTournamentPolicyClosedError } from '../services/cashTablePlayEligibility.js';
 import { ELIMINATION_SWEEP_STUCK_MS } from './eliminationLock.js';
@@ -4536,11 +4537,7 @@ export abstract class TournamentManagerBase {
   }
 
   hasSatelliteTarget(): boolean {
-    return Boolean(
-      this.tournamentCache?.satellite_target_id ||
-      this.tournamentCache?.satellite_target ||
-      this.tournamentCache?.tournament_type?.toUpperCase() === 'SATELLITE'
-    );
+    return isSatelliteEvent(this.tournamentCache);
   }
 
   /**

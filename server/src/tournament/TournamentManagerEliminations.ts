@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from './isSatelliteEvent.js';
 /**
  * TournamentManager, layer 2/3 — eliminations, bounties, payouts.
  *
@@ -2470,10 +2471,7 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
             this.tournamentCache.variant === 'spin' ||
             this.tournamentCache.tournament_type === 'SPIN';
           if (!isSpin) {
-            const isSatellite =
-              String(this.tournamentCache.variant ?? '').toLowerCase() === 'satellite' ||
-              String(this.tournamentCache.tournament_type ?? '').toUpperCase() === 'SATELLITE' ||
-              Boolean(this.tournamentCache.satellite_target_id);
+            const isSatellite = isSatelliteEvent(this.tournamentCache);
             // A satellite's bubble is its immutable award plan created only
             // once entry closes (prizePoolFinalized). Skipping before the
             // playing-count query avoids an unused PostgREST RTT on every
@@ -3941,7 +3939,7 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
           // spin_multiplier + tournament_type: a Spin's payout split is a pure
           // function of its multiplier, so the spec can rebuild the structure
           // when the stored column is unreadable. See payoutStructure.ts.
-          'format_contract, payout_structure, prize_pool, bubble_protection, buy_in_amount, is_bounty, is_pko, is_mystery_bounty, bounty_amount, mystery_bounty_min, mystery_bounty_max, variant, tournament_type, satellite_target_id, spin_multiplier'
+          'format_contract, payout_structure, prize_pool, bubble_protection, buy_in_amount, is_bounty, is_pko, is_mystery_bounty, bounty_amount, mystery_bounty_min, mystery_bounty_max, variant, tournament_type, satellite_target_id, satellite_target, spin_multiplier'
         )
         .eq('id', this.tournamentId)
         .maybeSingle(), // FIX 168: Bible safety rule — use maybeSingle over single
@@ -4075,10 +4073,7 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
        seat" - it is what fn_award_satellite_seat, fn_satellite_conservation_audit
        and fn_tournament_conservation_delta all key on - so it is included
        here as the third and most durable spelling. */
-    const isSatellite =
-      String((tournament as any)?.variant ?? '').toLowerCase() === 'satellite' ||
-      String((tournament as any)?.tournament_type ?? '').toUpperCase() === 'SATELLITE' ||
-      !!(tournament as any)?.satellite_target_id;
+    const isSatellite = isSatelliteEvent(tournament);
     if (!isSatellite && tournament) {
       // resolvePayoutStructure parses the stored column and, for a Spin whose
       // column is missing or malformed, rebuilds it from the canonical spec.
@@ -5849,10 +5844,7 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
       return false;
     }
 
-    const isSatellite =
-      String(this.tournamentCache?.variant ?? '').toLowerCase() === 'satellite' ||
-      String(this.tournamentCache?.tournament_type ?? '').toUpperCase() === 'SATELLITE' ||
-      Boolean(this.tournamentCache?.satellite_target_id);
+    const isSatellite = isSatelliteEvent(this.tournamentCache);
     const ladderPool = prizePoolAvailableToPlaces(
       finalPrizePool,
       payouts,
@@ -7330,10 +7322,7 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
 
     // A satellite has a separate whole-format receipt and can never enter the
     // cash prize-chop authority, regardless of which legacy marker identifies it.
-    const isSatelliteDeal =
-      String(t.variant ?? '').toLowerCase() === 'satellite' ||
-      String(t.tournament_type ?? '').toUpperCase() === 'SATELLITE' ||
-      Boolean(t.satellite_target_id || t.satellite_target);
+    const isSatelliteDeal = isSatelliteEvent(t);
     if (isSatelliteDeal) return this.closeFinalTableDealReview('stale');
 
     const now = Date.now();
@@ -7663,10 +7652,7 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
 
     // A satellite has a separate whole-format receipt and can never enter the
     // cash prize-chop authority, regardless of which legacy marker identifies it.
-    const isSatelliteDeal =
-      String(t.variant ?? '').toLowerCase() === 'satellite' ||
-      String(t.tournament_type ?? '').toUpperCase() === 'SATELLITE' ||
-      Boolean(t.satellite_target_id || t.satellite_target);
+    const isSatelliteDeal = isSatelliteEvent(t);
     if (isSatelliteDeal) return true;
 
     const tableSize = Math.max(2, Number(t.table_size) || 9);
@@ -7976,16 +7962,7 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
     // the thaw (~:00:30) with its winner unpaid. See freezeState. A satellite
     // keeps the full freeze: its settlement can admit a seat into a running
     // target, and every seat door is closed from the announcement.
-    const terminalIdentity = this.tournamentCache as {
-      variant?: string;
-      tournament_type?: string;
-      satellite_target_id?: string | null;
-      satellite_target?: string | null;
-    } | null;
-    const terminalIsSatellite =
-      String(terminalIdentity?.variant ?? '').toLowerCase() === 'satellite' ||
-      String(terminalIdentity?.tournament_type ?? '').toUpperCase() === 'SATELLITE' ||
-      Boolean(terminalIdentity?.satellite_target_id || terminalIdentity?.satellite_target);
+    const terminalIsSatellite = isSatelliteEvent(this.tournamentCache);
     if (terminalIsSatellite ? isMaintenanceFrozen() : isTerminalSettlementFrozen()) {
       console.log(
         `[Tournament:${this.tournamentId.slice(0, 8)}] finish deferred: the platform is frozen for the maintenance break; resuming after the thaw`
@@ -8024,10 +8001,7 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
       `[Tournament:${this.tournamentId.slice(0, 8)}] FINALIZING... candidate winner: ${winnerId.slice(0, 8)}`
     );
 
-    const isSatelliteFinish =
-      String(tournament.variant ?? '').toLowerCase() === 'satellite' ||
-      String(tournament.tournament_type ?? '').toUpperCase() === 'SATELLITE' ||
-      Boolean(tournament.satellite_target_id || tournament.satellite_target);
+    const isSatelliteFinish = isSatelliteEvent(tournament);
 
     if (isSatelliteFinish) {
       let receipt: VerifiedSatelliteSettlementReceipt;

@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from '../../tournament/isSatelliteEvent.js';
 /**
  * THE SMARTER HUD: WHAT THE READ PATH KNOWS ABOUT A TABLE (2026-12-03, lane ENGINE-READ).
  *
@@ -78,14 +79,7 @@ export function playerHudFormatOf(record: {
   const type = text(row.tournament_type).toUpperCase();
   if (contract === 'spin-v1' || (!contract && (variant === 'spin' || type === 'SPIN')))
     return 'spin';
-  if (
-    variant === 'satellite' ||
-    type === 'SATELLITE' ||
-    (row.satellite_target_id !== null && row.satellite_target_id !== undefined) ||
-    text(row.satellite_target) !== '' ||
-    contract === 'seat-first-satellite-v1'
-  )
-    return 'satellite';
+  if (isSatelliteEvent(row)) return 'satellite';
   if (contract === 'sng-v1' || (!contract && (variant === 'sng' || type === 'SNG'))) return 'sng';
   return 'tournament';
 }
