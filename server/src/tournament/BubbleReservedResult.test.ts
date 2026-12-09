@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from './isSatelliteEvent.js';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
@@ -141,6 +142,7 @@ function harness(
   };
   const report = vi.fn();
   const Subject = new Function(
+    'isSatelliteEvent',
     'supabase',
     'reportError',
     'console',
@@ -154,6 +156,7 @@ function harness(
     'fetchAllRows',
     compiled
   )(
+    isSatelliteEvent,
     db,
     report,
     { log: vi.fn() },
