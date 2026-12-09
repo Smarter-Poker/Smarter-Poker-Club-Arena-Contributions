@@ -69,7 +69,9 @@ describe('the Midway Free Buy watch expects the rule, not a copy of it', () => {
     expect(flat).toContain('= ANY (s.days_of_week)');
     expect(flat).toContain("s.config->>'guaranteedPrize'");
     expect(flat).toContain('AT TIME ZONE s.zone');
-    expect(flat).toContain("public.fn_ca_midway_free_buy_format_key(s.config->>'midwayFreeBuyFormat')");
+    expect(flat).toContain(
+      "public.fn_ca_midway_free_buy_format_key(s.config->>'midwayFreeBuyFormat')"
+    );
     expect(flat).not.toMatch(/\bdue\.addon\b|\br\.addon\b|\bs\.addon\b/);
     // Owner rule 2026-11-05 still holds: no event is named by id.
     const ids = (
@@ -85,7 +87,9 @@ describe('the Midway Free Buy watch expects the rule, not a copy of it', () => {
   });
 
   it('the watch and the built-event guard read one format mapping', () => {
-    const all = readdirSync(DIR).filter((f) => /^\d{14}_.+\.sql$/.test(f)).sort();
+    const all = readdirSync(DIR)
+      .filter((f) => /^\d{14}_.+\.sql$/.test(f))
+      .sort();
     const SLOT = /CREATE OR REPLACE FUNCTION public\.fn_ca_midway_free_buy_slot_format\(/;
     let last = '';
     for (const f of all) if (SLOT.test(readFileSync(join(DIR, f), 'utf8'))) last = f;
@@ -93,12 +97,16 @@ describe('the Midway Free Buy watch expects the rule, not a copy of it', () => {
     const start = sql.search(SLOT);
     const open = sql.indexOf('$function$', start);
     const slotBody = code(sql.slice(open + 10, sql.indexOf('$function$', open + 10)));
-    expect(slotBody).toContain("public.fn_ca_midway_free_buy_format_key(s.config->>'midwayFreeBuyFormat')");
+    expect(slotBody).toContain(
+      "public.fn_ca_midway_free_buy_format_key(s.config->>'midwayFreeBuyFormat')"
+    );
     expect(slotBody).not.toMatch(/WHEN 'promo-pko-v1'/);
     // The mapping covers every format the engine policy writes.
     const policy = readFileSync(join(ROOT, 'server/src/tournament/midwayFreeBuyPolicy.ts'), 'utf8');
     const keySql = readFileSync(join(DIR, KEY), 'utf8');
-    const keyBody = keySql.slice(keySql.indexOf('CREATE FUNCTION public.fn_ca_midway_free_buy_format_key('));
+    const keyBody = keySql.slice(
+      keySql.indexOf('CREATE FUNCTION public.fn_ca_midway_free_buy_format_key(')
+    );
     for (const m of policy.matchAll(/midwayFreeBuyFormat: '([a-z0-9-]+)'/g))
       expect(keyBody).toContain(`WHEN '${m[1]}' THEN`);
   });
@@ -132,6 +140,41 @@ describe('the Midway Free Buy watch expects the rule, not a copy of it', () => {
     expect(sums).toContain('INTO v_spend7, v_disbursed7, v_club_alloc7, v_income7');
     expect(flat).toContain('v_rate := (v_spend7 - v_income7) / 7;');
     expect(flat).toContain("'club_promo_allocations_7d', v_club_alloc7");
+  });
+
+  it('separates a disbursement reversal from recurring credits using the writer’s key', () => {
+    const writer = readFileSync(
+      join(DIR, '20261107071720_fn_ca_union_promo_reverse_duplicate.sql'),
+      'utf8'
+    );
+    expect(writer).toContain("'promo_reverse:' || v_op::text");
+    expect(flat).toContain("l.category IS NOT DISTINCT FROM 'reversal'");
+    expect(flat).toContain("COALESCE(starts_with(l.idempotency_key, 'promo_reverse:'), false)");
+    const sums = flat.slice(
+      flat.indexOf('SELECT COALESCE(sum(CASE WHEN l.from_label'),
+      flat.indexOf('INTO v_spend7')
+    );
+    const creditBuckets = sums.split('COALESCE(sum(').slice(4);
+    for (const [i, kind] of [
+      'recurring',
+      'disbursement_reversal',
+      'discretionary_principal',
+      'unclassified_principal',
+    ].entries()) {
+      expect(creditBuckets[i]).toContain(
+        "l.from_label IS DISTINCT FROM 'union_wallets.promo_wallet' AND credit.kind = '" +
+          kind +
+          "' THEN l.amount"
+      );
+    }
+    expect(flat).toContain("starts_with(l.idempotency_key, 'promo_principal_return:')");
+    expect(flat).toContain('grant_row.id = receipt.grant_id');
+    expect(flat).toContain('origin.id = grant_row.source_ledger_id');
+    expect(flat).toContain('receipt.ledger_id = l.id');
+    expect(flat).toContain("origin.from_label = 'union_wallets.promo_wallet'");
+    expect(flat).toContain("origin.category = 'promo' OR origin.to_label = 'clubs.promo_balance'");
+    expect(flat).toContain("), 'unclassified_principal')");
+    expect(flat).toContain("'promo_disbursement_reversals_7d', v_promo_reversals7");
   });
 
   it('the engine policy gives all four Free Buy formats the add-on the watch expects', () => {
