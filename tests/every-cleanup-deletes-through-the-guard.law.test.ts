@@ -141,13 +141,15 @@ describe('guarded-delete.py deletes only a folder nothing depends on', () => {
       new RegExp(`REFUSED ${w.cwd}: process \\d+ \\(sleep\\) has its cwd inside it`)
     );
     expect(r.out).toMatch(
-      new RegExp(`REFUSED ${w.open}: process \\d+ \\(python3?[^)]*\\) has its .*fd`)
+      new RegExp(`REFUSED ${w.open}: process \\d+ \\([Pp]ython3?[^)]*\\) has its .*fd`)
     );
     expect(r.out).toMatch(
       new RegExp(`REFUSED ${w.worktree}: git worktree wt of .* is registered at`)
     );
     expect(r.out).toMatch(
-      new RegExp(`REFUSED ${w.named}: process \\d+ \\(python3?[^)]*\\) names it in its arguments`)
+      new RegExp(
+        `REFUSED ${w.named}: process \\d+ \\([Pp]ython3?[^)]*\\) names it in its arguments`
+      )
     );
     expect(r.out).toMatch(
       new RegExp(`REFUSED ${w.unparsed}: launchd .*broken.* names it in its text`)

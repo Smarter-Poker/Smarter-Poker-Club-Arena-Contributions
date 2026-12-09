@@ -8,6 +8,8 @@
 \set S '''5a000000-0000-4000-8000-000000000001'''
 
 -- table_seats
+SELECT t.expect(:'phase', 'seats RESTRICTED a player at an anonymous table reads no other seat''s account', t.run_as('authenticated', :A,
+  $$SELECT string_agg(seat_number::text, ',' ORDER BY seat_number) FROM table_seats WHERE table_id = '7a000000-0000-4000-8000-000000000001'$$), '1');
 SELECT t.expect(:'phase', 'seats a player at an ordinary table reads every seat', t.run_as('authenticated', :A,
   $$SELECT string_agg(seat_number::text, ',' ORDER BY seat_number) FROM table_seats WHERE table_id = '70000000-0000-4000-8000-000000000001'$$), '1,2,3');
 SELECT t.expect(:'phase', 'seats a player reads their own seat at an anonymous table', t.run_as('authenticated', :B,
@@ -18,6 +20,8 @@ SELECT t.expect(:'phase', 'seats the engine reads every seat', t.run_as('service
   $$SELECT count(*) FROM table_seats$$), '6');
 
 -- hand_history, direct
+SELECT t.expect(:'phase', 'hands RESTRICTED a participant reads no other account id of an anonymous hand from hand_history', t.run_as('authenticated', :A,
+  $$SELECT count(*) FROM hand_history WHERE players::text LIKE '%b0000000-0000-4000-8000-000000000001%' OR players::text LIKE '%e0000000-0000-4000-8000-000000000001%'$$), '1');
 SELECT t.expect(:'phase', 'hands a participant reads an ordinary hand from hand_history', t.run_as('authenticated', :A,
   $$SELECT count(*) FROM hand_history WHERE id = '11111111-0000-4000-8000-0000000000c3'$$), '1');
 SELECT t.expect(:'phase', 'hands the engine reads every hand with real ids', t.run_as('service_role', NULL,

@@ -20,6 +20,7 @@
  *   20261208204131  realtime policies for table voice and club presence (ordinary)
  *   client: Club Arena reads hand_history_for_viewer; voice and club
  *                   presence open private channels; presence keys are random
+ *   20261208201147  restrictive policies on table_seats and hand_history (window)
  *
  * Behaviour is proved against a real PostgreSQL by
  * tests/sql/anonymous-tables-2026-12-08/run.sh (restricted callers refused
@@ -32,6 +33,7 @@ import { resolve } from 'node:path';
 
 const DIR = resolve(process.cwd(), 'supabase/migrations');
 const READER = '20261208201041_anonymous_hands_are_read_through_an_aliasing_reader.sql';
+const WINDOW = '20261208201147_anonymous_seats_and_hands_close_their_direct_reads.sql';
 const SESSION = '20261208201517_a_signed_out_session_is_not_alive.sql';
 const STATS = '20261208201521_club_tournament_stats_need_a_sign_in.sql';
 const RT = '20261208204131_table_voice_and_club_presence_are_private_channels.sql';
@@ -62,7 +64,7 @@ function functionBodies(sql: string, name: string): string[] {
 }
 
 describe('every file is one transaction with a short lock timeout', () => {
-  for (const f of [READER, SESSION, STATS, RT]) {
+  for (const f of [READER, WINDOW, SESSION, STATS, RT]) {
     it(f, () => {
       const sql = code(read(f));
       expect(sql.match(/^\s*BEGIN;/gm)).toHaveLength(1);
@@ -241,5 +243,64 @@ describe('the browser opens voice and club presence privately and keys presence 
     expect(src('src/components/table/RealTimeResultPanel.tsx')).not.toMatch(
       /presence: \{ key: uid \}/
     );
+  });
+});
+
+describe('only the policy file waits for the daily window', () => {
+  it('declares the window and the two hot tables it locks', () => {
+    const head = read(WINDOW).split('\n').slice(0, 3).join('\n');
+    expect(head).toMatch(/^-- @install-window: daily-maintenance$/m);
+    expect(head).toMatch(/^-- @locks: public\.table_seats, public\.hand_history$/m);
+  });
+});
+
+describe('table_seats: another seat at an anonymous table is not readable', () => {
+  const sql = squash(code(read(WINDOW)));
+  it('a restrictive policy asks fn_ca_seat_identity_visible', () => {
+    expect(sql).toMatch(
+      /CREATE POLICY seat_identity_stays_anonymous ON public\.table_seats AS RESTRICTIVE FOR SELECT TO authenticated USING \(public\.fn_ca_seat_identity_visible\(table_id, user_id\)\);/
+    );
+  });
+  it('the rule is own seat, a table that is not anonymous, club staff, union overseer, admin or a server job', () => {
+    const body = squash(functionBodies(read(WINDOW), 'fn_ca_seat_identity_visible')[0]);
+    expect(body).toContain('p_user_id = auth.uid()');
+    expect(body).toContain('public.fn_caller_is_engine()');
+    expect(body).toMatch(
+      /NOT COALESCE\(\(SELECT t\.is_anonymous FROM public\.tables t WHERE t\.id = p_table_id\), false\)/
+    );
+    expect(body).toContain('fn_ca_is_club_staff(t.club_id, auth.uid())');
+    expect(body).not.toMatch(/is_horse/);
+  });
+  it('no later migration drops it or adds a permissive read that skips it', () => {
+    for (const f of laterThan(WINDOW)) {
+      const later = squash(code(read(f)));
+      expect(later, f).not.toMatch(
+        /DROP POLICY (IF EXISTS )?"?seat_identity_stays_anonymous"? ON public\.table_seats/
+      );
+      expect(later, f).not.toMatch(
+        /ALTER TABLE (ONLY )?public\.table_seats DISABLE ROW LEVEL SECURITY/
+      );
+    }
+  });
+});
+
+describe('hand_history: an anonymous hand is not readable directly', () => {
+  it('a restrictive policy refuses an anonymous hand to a browser role', () => {
+    expect(squash(code(read(WINDOW)))).toMatch(
+      /CREATE POLICY anonymous_hands_are_read_through_the_viewer ON public\.hand_history AS RESTRICTIVE FOR SELECT TO authenticated USING \(NOT public\.fn_ca_hand_is_anonymous\(players, table_id\)\);/
+    );
+  });
+  it('the participant reader keeps its anonymous hands: it reads with its owner rights', () => {
+    /* Production makes every new view security_invoker (trg_new_view_respects_the_caller),
+       so without this the restriction above would empty the view of anonymous hands. */
+    const sql = squash(code(read(WINDOW)));
+    const alter = sql.indexOf('ALTER VIEW public.hand_history_for_viewer SET (security_invoker = false);');
+    const policy = sql.indexOf('CREATE POLICY anonymous_hands_are_read_through_the_viewer');
+    expect(alter).toBeGreaterThan(-1);
+    expect(alter).toBeLessThan(policy);
+    for (const f of laterThan(WINDOW))
+      expect(squash(code(read(f))), f).not.toMatch(
+        /ALTER VIEW public\.hand_history_for_viewer SET \(security_invoker = true\)/
+      );
   });
 });
