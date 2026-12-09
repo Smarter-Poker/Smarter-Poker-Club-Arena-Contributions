@@ -84,6 +84,7 @@ export interface TournamentEvent {
        reserves it for the winner. See TournamentManagerEliminations. */
     | 'tournament_winner'
     | 'satellite_qualifiers'
+    | 'satellite_seats_awarded'
     | 'final_table_deal'
     | 'level_up'
     | 'final_table'

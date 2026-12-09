@@ -58,6 +58,7 @@ import {
 } from './terminalSettlementRpc.js';
 import type { VerifiedSatelliteSettlementReceipt } from './satelliteSettlementReceipt.js';
 import type { VerifiedSatelliteQualifierReceipt } from './satelliteQualifierReceipt.js';
+import { satelliteBubbleLines, type SatelliteBubbleLines } from './satelliteBubbleLine.js';
 
 /**
  * A tournament chip purchase refused before it wrote anything, because a lock
@@ -552,10 +553,13 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
   /** Report a broken immutable satellite award plan once, while exact retries continue. */
   private satelliteEntitlementUnreadableReported = false;
   /**
-   * The satellite's last seat, read once from its frozen award plan. The plan
-   * never changes after entry closes, so one read per manager is the whole job.
+   * The satellite's bubble lines (last seat, left-over place), read once from
+   * its frozen award plan. The plan never changes after entry closes, so one
+   * read per manager is the whole job.
    */
-  private satelliteSeatLine: number | null = null;
+  private satelliteBubble: SatelliteBubbleLines | null = null;
+  /** The "All Seats Awarded" announcement went out from this manager. */
+  private satelliteSeatsAwardedAnnounced = false;
   /** Bound outbox work per admission so one damaged event cannot own a slot. */
   protected static readonly BOUNTY_RECOVERY_BATCH = 4;
 
@@ -2508,6 +2512,9 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
             }
 
             let payoutCount = 0;
+            // The place hand-for-hand protects. For every event but a
+            // satellite with a big left over it is the paid line itself.
+            let handForHandLine = 0;
 
             if (isSatellite) {
               // A satellite does not pay the generic percentage ladder stored
@@ -2594,27 +2601,30 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
                * seat and no hand is dealt after it (Dan: "there should be ZERO
                * HANDS DEALT AFTER").
                */
-              let seatLine = this.satelliteSeatLine;
-              if (seatLine === null || seatLine === undefined) {
+              /*
+               * A BIG LEFT OVER IS PLAYED HAND FOR HAND TOO (Dan 2026-12-08).
+               * The frozen plan rows give both lines (satelliteBubbleLines):
+               * the seat line is the bubble, and a left over worth
+               * SATELLITE_LEFT_OVER_HAND_FOR_HAND_SHARE of a ticket moves the
+               * start of hand-for-hand one place out, so the left-over place
+               * is decided hand for hand as well. Inside the left-over place
+               * the deal stays synchronized: nothing bursts until the seats.
+               */
+              let bubble = this.satelliteBubble;
+              if (bubble === null || bubble === undefined) {
                 this.noteEliminationSweepStep('db:tournament_satellite_entitlements');
-                const { count: seatRows, error: seatErr } = await supabase
+                const { data: planRows, error: seatErr } = await supabase
                   .from('tournament_satellite_entitlements')
-                  .select('position', { count: 'exact', head: true })
-                  .eq('tournament_id', this.tournamentId)
-                  .eq('award_kind', 'seat_or_cash');
+                  .select('position, award_kind, ticket_value, remainder_value')
+                  .eq('tournament_id', this.tournamentId);
                 if (sweepStopped()) return;
-                if (
-                  seatErr ||
-                  typeof seatRows !== 'number' ||
-                  !Number.isSafeInteger(seatRows) ||
-                  seatRows < 0 ||
-                  seatRows > awardDepth
-                ) {
+                const lines = seatErr ? null : satelliteBubbleLines(planRows);
+                if (!lines || lines.awardDepth !== awardDepth) {
                   if (!this.satelliteEntitlementUnreadableReported) {
                     this.satelliteEntitlementUnreadableReported = true;
                     reportError(
                       new Error(
-                        `[Tournament:${this.tournamentId.slice(0, 8)}] hand-for-hand: satellite seat count unavailable (${seatErr?.message ?? `seat rows ${String(seatRows)} against award depth ${awardDepth}`}) - bubble state left unchanged`
+                        `[Tournament:${this.tournamentId.slice(0, 8)}] hand-for-hand: satellite seat plan unavailable (${seatErr?.message ?? `plan rows ${Array.isArray(planRows) ? planRows.length : String(planRows)} unreadable against award depth ${awardDepth}`}) - bubble state left unchanged`
                       ),
                       'Tournament.satellite_seat_line_unavailable'
                     );
@@ -2624,12 +2634,13 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
                   );
                   return;
                 }
-                seatLine = seatRows;
-                this.satelliteSeatLine = seatLine;
+                bubble = lines;
+                this.satelliteBubble = bubble;
               }
               // No seat at all (a pool smaller than one ticket) pays one cash
-              // place: its award depth is that place.
-              payoutCount = seatLine > 0 ? seatLine : awardDepth;
+              // place: its paid line is that place.
+              payoutCount = bubble.paidLine;
+              handForHandLine = bubble.handForHandLine;
             } else {
               // A bounty-only PKO (free entry, no guarantee, zero place pool)
               // pays nothing for finishing position, so it has no money bubble.
@@ -2708,14 +2719,22 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
                 }
               }
               payoutCount = deepestCanonicalPaidPlace(paidPlaces);
+              handForHandLine = payoutCount;
             }
 
-            if (payoutCount > 0 && playingNow === payoutCount + 1 && !this.handForHandActive) {
+            // A satellite enters hand-for-hand anywhere between its protected
+            // place and its seats: a hand that busts two players at once must
+            // not skip the start, and inside a left-over place the deal stays
+            // synchronized until the seats are reached.
+            const entersHandForHand = isSatellite
+              ? playingNow > payoutCount && playingNow <= handForHandLine + 1
+              : playingNow === payoutCount + 1;
+            if (payoutCount > 0 && entersHandForHand && !this.handForHandActive) {
               this.handForHandActive = true;
               if (!this.handForHandAnnounced) {
                 this.handForHandAnnounced = true;
                 console.log(
-                  `[Tournament:${this.tournamentId.slice(0, 8)}] HAND-FOR-HAND - ${playingNow} players, paid through place ${payoutCount}`
+                  `[Tournament:${this.tournamentId.slice(0, 8)}] HAND-FOR-HAND - ${playingNow} players, paid through place ${handForHandLine}`
                 );
                 // A current break already parks these tables with its longer budget.
                 if (!this.isOnBreak()) {
@@ -2731,7 +2750,7 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
                 await this.broadcast('hand_for_hand', {
                   active: true,
                   playersRemaining: playingNow,
-                  paidPositions: payoutCount,
+                  paidPositions: handForHandLine,
                 });
                 if (sweepStopped()) return;
               }
@@ -6443,6 +6462,30 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
     this.retireBlindClockAfterCommittedTerminal();
     this.tournamentFinished = true;
     this.committedSatelliteQualifierReceipt = receipt;
+    /*
+     * "ALL SEATS AWARDED" (Dan 2026-12-08). The finish is the moment every
+     * seat is decided; the tables say so once. It goes out before
+     * satellite_qualifiers, whose arrival moves each player to their result,
+     * and only once per manager: a cleanup that failed and is retried from
+     * the same receipt does not announce again (the client also keeps one
+     * per tournament). Counts and values come from the verified receipt.
+     */
+    if (!this.satelliteSeatsAwardedAnnounced) {
+      this.satelliteSeatsAwardedAnnounced = true;
+      // A field smaller than the seats folds the left over into the last
+      // seat (its position is a seat): there is no separate left-over place.
+      const leftOver =
+        receipt.remainder && receipt.remainder.position > receipt.ticketAwardCount
+          ? receipt.remainder
+          : null;
+      await this.broadcastCommittedOutcome('satellite_seats_awarded', {
+        tournamentId: this.tournamentId,
+        seats: receipt.ticketAwardCount,
+        targetId: receipt.targetId,
+        leftOverPlace: leftOver?.position ?? null,
+        leftOverValue: leftOver?.amount ?? null,
+      });
+    }
     await this.broadcastCommittedOutcome('satellite_qualifiers', {
       tournamentId: this.tournamentId,
       receiptVersion: receipt.receiptVersion,

@@ -355,10 +355,11 @@ describe('late-registration capacity authority', () => {
     expect(satelliteBranch).toBeGreaterThan(-1);
     expect(h4h).toContain("'fn_get_tournament_satellite_entitlement_depth'");
     expect(h4h).toContain('entitlement?.ready !== true');
-    expect(h4h).toContain('payoutCount = seatLine > 0 ? seatLine : awardDepth');
+    expect(h4h).toContain('payoutCount = bubble.paidLine');
+    expect(h4h).toContain('handForHandLine = bubble.handForHandLine');
     expect(h4h).toContain("from('tournament_satellite_entitlements')");
-    expect(h4h).toContain("eq('award_kind', 'seat_or_cash')");
-    expect(h4h).toContain('seatRows > awardDepth');
+    expect(h4h).toContain('satelliteBubbleLines(planRows)');
+    expect(h4h).toContain('lines.awardDepth !== awardDepth');
     expect(h4h).toContain('if (isSatellite) break handForHandStage;');
     expect(h4h).toContain('if (awardDepth === 0)');
     expect(h4h).toContain("reason: 'satellite_has_no_awards'");

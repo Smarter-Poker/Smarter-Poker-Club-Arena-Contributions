@@ -5,6 +5,7 @@ interface TournamentAnnouncementProps {
   type:
     | 'hand_for_hand'
     | 'bubble_burst'
+    | 'satellite_seats_awarded'
     | 'final_table'
     | 'level_up'
     | 'seven_deuce_bounty'
@@ -15,6 +16,43 @@ interface TournamentAnnouncementProps {
   /** Stable state object for this event, independent of parent render churn. */
   eventIdentity?: object | null;
   onDismiss: () => void;
+}
+
+/** 20 -> "20th", 1 -> "1st": the left-over place, in the overlay's Title Case. */
+function ordinalPlace(place: number): string {
+  const tens = place % 100;
+  const suffix =
+    tens >= 11 && tens <= 13
+      ? 'th'
+      : place % 10 === 1
+        ? 'st'
+        : place % 10 === 2
+          ? 'nd'
+          : place % 10 === 3
+            ? 'rd'
+            : 'th';
+  return `${place}${suffix}`;
+}
+
+/**
+ * "ALL 19 SEATS AWARDED" (Dan 2026-12-08): the satellite finish, sent once by
+ * the engine (satellite_seats_awarded) when every seat is decided. Seat
+ * counts and the left over come from the verified settlement receipt; the
+ * left over is chips or Diamonds, never written with a currency sign.
+ */
+export function satelliteSeatsAwardedCopy(data: any): { title: string; subtitle: string } {
+  const seats = Number(data?.seats);
+  const title =
+    Number.isSafeInteger(seats) && seats > 0 ? `All ${seats} Seats Awarded` : 'All Seats Awarded';
+  const place = Number(data?.leftOverPlace);
+  const value = Number(data?.leftOverValue);
+  const subtitle =
+    Number.isSafeInteger(place) && place > 0 && Number.isFinite(value) && value > 0
+      ? `${ordinalPlace(place)} Place Receives The ${
+          Number.isInteger(value) ? value : value.toFixed(2)
+        } Left Over`
+      : 'Every Seat Is Decided - Congratulations To All Qualifiers';
+  return { title, subtitle };
 }
 
 const TournamentAnnouncementOverlay: React.FC<TournamentAnnouncementProps> = ({
@@ -122,6 +160,11 @@ const TournamentAnnouncementOverlay: React.FC<TournamentAnnouncementProps> = ({
       icon: 'W',
       title: 'Bubble Burst!',
       subtitle: 'Congratulations - All Remaining Players Are In The Money!',
+      color: '#3fb950',
+    },
+    satellite_seats_awarded: {
+      icon: 'S',
+      ...satelliteSeatsAwardedCopy(data),
       color: '#3fb950',
     },
     final_table: {

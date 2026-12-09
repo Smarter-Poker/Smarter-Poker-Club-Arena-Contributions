@@ -476,7 +476,9 @@ describe('Phase 6 tournament context', () => {
     expect(context.contextStatus).toBe('complete');
     expect(context.satellite).toBe(true);
     expect(context.satelliteSeats).toBe(2);
-    expect(context.spotsPaid).toBe(3);
+    // The left-over place is a small cash place, not a seat: the money line
+    // the Horses read is the last seat (Dan 2026-12-08, 414b178c).
+    expect(context.spotsPaid).toBe(2);
     expect(context.payoutPct).toHaveLength(3);
     expect(context.payoutPct[0]).toBeCloseTo(100 / 2.2, 12);
     expect(context.payoutPct[1]).toBeCloseTo(100 / 2.2, 12);

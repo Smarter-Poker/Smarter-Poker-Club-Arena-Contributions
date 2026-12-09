@@ -1359,6 +1359,8 @@ if (!_win.__pokerLocks) {
 const ENGINE_LOSS_TOAST_DELAY_MS = 15_000;
 /** A bust's bounty settles in the elimination sweep a few seconds after the hand ends. */
 const BOUNTY_SETTLE_REREAD_MS = 8_000;
+/** Satellites whose "All Seats Awarded" announcement this page already showed. */
+const announcedSatelliteSeatAwards = new Set<string>();
 /**
  * The last-resort head poll when no knockout, seat or hand change has re-read
  * them. It runs only while a seat lacks the engine's own head (the engine
@@ -19007,6 +19009,21 @@ function LiveTablePage({
                       seat?.id === elimData.userId ? { ...seat, status: 'eliminated' } : seat
                     ),
                   }));
+                }
+              } else if (data?.type === 'satellite_seats_awarded') {
+                // "All 19 Seats Awarded" (Dan 2026-12-08): once per
+                // tournament on this page, whatever the engine resends.
+                if (
+                  data.payload?.tournamentId === durableTournamentId &&
+                  !announcedSatelliteSeatAwards.has(durableTournamentId)
+                ) {
+                  announcedSatelliteSeatAwards.add(durableTournamentId);
+                  setTableState((prev) => ({
+                    ...prev,
+                    handForHand: false,
+                    bubbleInfo: undefined,
+                  }));
+                  setAnnouncement({ type: 'satellite_seats_awarded', data: data.payload });
                 }
               } else if (data?.type === 'satellite_qualifiers') {
                 // Never infer a rank or payment from the announcement. The

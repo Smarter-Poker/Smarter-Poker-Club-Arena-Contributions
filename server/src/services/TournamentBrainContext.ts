@@ -36,6 +36,7 @@ import {
   lastPlayableIndex,
 } from '../tournament/blindEscalation.js';
 import { observedStepRatio } from '../tournament/blindLadder.js';
+import { satelliteBubbleLines } from '../tournament/satelliteBubbleLine.js';
 import { continueBookedSpinBlinds } from '../tournament/SpinDrawReceipt.js';
 import { spinBlindsForLevel } from '../config/spinSpec.js';
 import { acceleratedLevelMs } from '../tournament/acceleratedLevels.js';
@@ -121,7 +122,8 @@ export interface TournamentBrainContext extends HorseTournamentPayoutTerms {
   addOnChips: number | null;
   addOnLevels: number | null;
   onBreak: boolean;
-  /** The manager's rule is playersLeft === spotsPaid + 1. */
+  /** The manager's rule: playersLeft === spotsPaid + 1 (a satellite: from its
+   *  hand-for-hand line + 1 down to one off its seats, satelliteBubbleLines). */
   handForHandExpected: boolean;
   /** PKO: share of the prize pool sitting in bounties (0 = not a bounty) */
   bountyFactor: number;
@@ -718,7 +720,17 @@ export function deriveContext(
     format !== 'spin' &&
     (configuredSeats > 0 || hasTarget || tournamentVariant === 'satellite' || type === 'SATELLITE');
   let satelliteSeats = 0;
-  let satelliteAwardDepth = 0;
+  /*
+   * THE HORSES' SATELLITE BUBBLE IS THE LAST SEAT (Dan 2026-12-08).
+   * Satellite 414b178c froze 19 seats and a 2-chip left over for 20th. The
+   * money line here was the award depth (20), so at 20 left every Horse read
+   * inMoney with a seat still to win, and nearBubble switched off exactly on
+   * the bubble. The left-over place is a small cash place (it stays in
+   * payoutPct at its true share), not a seat: the bubble is the seat line,
+   * the same satelliteBubbleLines the hand-for-hand stage reads.
+   */
+  let satellitePaidLine = 0;
+  let satelliteHandForHandLine = 0;
   let satellitePlanValid = false;
   if (isSatellite) {
     const entitlements = fidelity.entitlementRows
@@ -740,8 +752,11 @@ export function deriveContext(
           ['seat_or_cash', 'cash'].includes(entitlement.awardKind) &&
           entitlement.ticketValue + entitlement.remainderValue > 0
       );
-    if (satellitePlanValid) {
-      satelliteAwardDepth = entitlements.length;
+    const bubbleLines = satellitePlanValid ? satelliteBubbleLines(fidelity.entitlementRows) : null;
+    if (!bubbleLines) satellitePlanValid = false;
+    if (satellitePlanValid && bubbleLines) {
+      satellitePaidLine = bubbleLines.paidLine;
+      satelliteHandForHandLine = bubbleLines.handForHandLine;
       satelliteSeats = entitlements.filter(
         (entitlement) => entitlement.awardKind === 'seat_or_cash'
       ).length;
@@ -761,7 +776,8 @@ export function deriveContext(
       // but it is not the immutable entry-close award depth and therefore can
       // never make this context complete.
       satelliteSeats = configuredSeats;
-      satelliteAwardDepth = configuredSeats;
+      satellitePaidLine = configuredSeats;
+      satelliteHandForHandLine = configuredSeats;
       places =
         configuredSeats > 0
           ? Array.from({ length: configuredSeats }, (_, index) => ({
@@ -773,8 +789,8 @@ export function deriveContext(
   }
 
   const spotsPaid =
-    isSatellite && satelliteAwardDepth > 0
-      ? satelliteAwardDepth
+    isSatellite && satellitePaidLine > 0
+      ? satellitePaidLine
       : places && places.length > 0
         ? places.length
         : 0;
@@ -1127,7 +1143,9 @@ export function deriveContext(
     onBreak: row.on_break === true,
     handForHandExpected:
       format === 'mtt' &&
-      playersLeft === spotsPaid + 1 &&
+      (isSatellite
+        ? playersLeft > spotsPaid && playersLeft <= satelliteHandForHandLine + 1
+        : playersLeft === spotsPaid + 1) &&
       playersLeft > seatsPerTable &&
       (!isSatellite || satellitePlanValid),
     bountyFactor: Math.max(0, Math.min(1, bountyFactor)),
