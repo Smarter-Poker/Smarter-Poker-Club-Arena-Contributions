@@ -1,0 +1,5 @@
+{
+  "_owner": "claude/midway-watch-reads-the-schedule. PROMISED, not yet observed: migration 20261208223345_the_midway_free_buy_watch_reads_the_schedules installs through apply-merged-migration.yml after the protected merge. The one mapping from a schedule's midwayFreeBuyFormat to its format key, read by the Midway Free Buy watch and the built-event guard.",
+  "tables": [],
+  "functions": ["fn_ca_midway_free_buy_format_key"]
+}

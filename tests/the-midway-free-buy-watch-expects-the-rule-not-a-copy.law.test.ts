@@ -28,6 +28,7 @@ import { describe, expect, it } from 'vitest';
 const ROOT = resolve(__dirname, '..');
 const DIR = join(ROOT, 'supabase/migrations');
 const FIX = '20261208134440_the_midway_free_buy_watch_expects_the_addon_rule_and_project.sql';
+const KEY = '20261208223345_the_midway_free_buy_watch_reads_the_schedules.sql';
 const DEFINES = /CREATE OR REPLACE FUNCTION public\.fn_sp_midway_free_buy_watch\(/;
 
 function newestWatch(): { file: string; body: string } {
@@ -52,19 +53,54 @@ describe('the Midway Free Buy watch expects the rule, not a copy of it', () => {
   const { body } = newestWatch();
   const flat = code(body);
 
-  it('the daily slots carry no add-on expectation of their own', () => {
-    const slots = flat.match(/WITH slots\(([^)]*)\) AS \( VALUES (.*?)\), days AS/);
-    expect(slots).not.toBeNull();
-    expect(slots![1].replace(/\s/g, '')).toBe('name,local_time,fmt,guarantee');
-    // Five slots, four values each: no trailing boolean per slot.
-    const rows = slots![2].match(/\('[^']+',\s*time '[0-9:]+',\s*'[a-z]+',\s*[0-9]+::numeric\)/g);
-    expect(rows).toHaveLength(5);
+  it('the slots are the active schedules, never a list kept in the watch', () => {
+    // 2026-12-08 (20261208223345): the watch held its own VALUES list of the
+    // five slots (name, local time, format, guarantee). A change the owner
+    // made to a schedule never reached it. The slots are now read from
+    // public.tournament_schedules, the rows the engine spawns from.
+    expect(flat).not.toMatch(/\bVALUES\b/i);
+    expect(flat).not.toMatch(/time '[0-9]{1,2}:[0-9]{2}'/);
+    expect(flat).not.toMatch(/'(Morning|Midday|Afternoon|Prime Time|Midnight) Free Buy/);
+    expect(flat).not.toMatch(/\b(250|500)::numeric\b/);
+    expect(flat).toContain('FROM public.tournament_schedules s');
+    expect(flat).toContain("s.config ? 'midwayFreeBuyFormat'");
+    expect(flat).toContain('AND s.active');
+    expect(flat).toContain('unnest(s.start_times_utc)');
+    expect(flat).toContain('= ANY (s.days_of_week)');
+    expect(flat).toContain("s.config->>'guaranteedPrize'");
+    expect(flat).toContain('AT TIME ZONE s.zone');
+    expect(flat).toContain("public.fn_ca_midway_free_buy_format_key(s.config->>'midwayFreeBuyFormat')");
     expect(flat).not.toMatch(/\bdue\.addon\b|\br\.addon\b|\bs\.addon\b/);
     // Owner rule 2026-11-05 still holds: no event is named by id.
     const ids = (
       flat.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g) ?? []
     ).filter((u) => u !== 'fade0000-0000-0000-0000-000000000001');
     expect(ids).toEqual([]);
+  });
+
+  it('the keys stay stable, so a digest item does not churn when the slot source changes', () => {
+    expect(flat).toContain("'key', r.name || '@' || r.starts::text");
+    expect(flat).toContain("'key', r.id::text);");
+    expect(flat).toContain("'key', r.id::text || ':settings'");
+  });
+
+  it('the watch and the built-event guard read one format mapping', () => {
+    const all = readdirSync(DIR).filter((f) => /^\d{14}_.+\.sql$/.test(f)).sort();
+    const SLOT = /CREATE OR REPLACE FUNCTION public\.fn_ca_midway_free_buy_slot_format\(/;
+    let last = '';
+    for (const f of all) if (SLOT.test(readFileSync(join(DIR, f), 'utf8'))) last = f;
+    const sql = readFileSync(join(DIR, last), 'utf8');
+    const start = sql.search(SLOT);
+    const open = sql.indexOf('$function$', start);
+    const slotBody = code(sql.slice(open + 10, sql.indexOf('$function$', open + 10)));
+    expect(slotBody).toContain("public.fn_ca_midway_free_buy_format_key(s.config->>'midwayFreeBuyFormat')");
+    expect(slotBody).not.toMatch(/WHEN 'promo-pko-v1'/);
+    // The mapping covers every format the engine policy writes.
+    const policy = readFileSync(join(ROOT, 'server/src/tournament/midwayFreeBuyPolicy.ts'), 'utf8');
+    const keySql = readFileSync(join(DIR, KEY), 'utf8');
+    const keyBody = keySql.slice(keySql.indexOf('CREATE FUNCTION public.fn_ca_midway_free_buy_format_key('));
+    for (const m of policy.matchAll(/midwayFreeBuyFormat: '([a-z0-9-]+)'/g))
+      expect(keyBody).toContain(`WHEN '${m[1]}' THEN`);
   });
 
   it('an add-on is expected on every Free Buy, and standing entries keep their terms', () => {
