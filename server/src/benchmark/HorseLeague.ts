@@ -5519,6 +5519,21 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
     },
     b: { omahaFacingBetEv: true, omahaFacingBetPriorIsPeopleMeasured: true },
   })),
+  // 2026-12-08 PLO lead-16 worker regime-v2 (omahaFacingBetOwnRecordPosteriorPrices, default OFF, PLO4/PLO5 cash;
+  // version 2 of the card above): his last 40 shown turn/river bets give a posterior of his current ratio; the served
+  // heads-up call folds, or the served fold calls, only at 2:1 posterior odds. a switches it on, b is the price it sits in.
+  ...(['plo4', 'plo5'] as const).map((variant) => ({
+    name: `${variant}_omaha_facing_bet_own_record_posterior_prices`,
+    variant,
+    pairs: 6000,
+    productionStyles: true,
+    a: {
+      omahaFacingBetEv: true,
+      omahaFacingBetPriorIsPeopleMeasured: true,
+      omahaFacingBetOwnRecordPosteriorPrices: true,
+    },
+    b: { omahaFacingBetEv: true, omahaFacingBetPriorIsPeopleMeasured: true },
+  })),
   ...(['plo4', 'plo5'] as const).map((variant) => ({
     name: `${variant}_omaha_river_freq_is_recency_blended`,
     variant,

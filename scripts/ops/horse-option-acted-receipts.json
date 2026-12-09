@@ -1491,6 +1491,13 @@
       "prefixes": ["omaha_own_record_both_ways_"],
       "unlessOn": []
     },
+    "omahaFacingBetOwnRecordPosteriorPrices": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["omaha_own_record_posterior_"],
+      "unlessOn": []
+    },
     "omahaFacingBetFieldIsJoint": {
       "releaseDefault": "off",
       "source": "declared",

@@ -427,6 +427,7 @@ import {
   omahaOwnRecordKeyOf,
   omahaOwnRecordOf,
   omahaOwnRecentRecordOf,
+  omahaOwnShownRecordOf,
   OMAHA_BET_READ_TURN_REALIZATION,
   takeOmahaRecordOwnCellRead,
   type OmahaBetRead,
@@ -1493,6 +1494,10 @@ import {
 } from './HorseOmahaStrategyGame.js';
 import { omahaBigDrawBetOnHisResponseRule } from './HorseOmahaBigDrawBetPriced.js';
 import { omahaOwnRecordBand, omahaOwnRecordBothWaysAnswer } from './HorseOmahaOwnRecordBothWays.js';
+import {
+  omahaOwnRecordPosterior,
+  omahaOwnRecordPosteriorAnswer,
+} from './HorseOmahaOwnRecordPosterior.js';
 
 /** Omaha flush blockers use two hole cards, including on four-suited boards.
  * A high-only blocker cannot establish scoop pressure when a low can qualify.
@@ -4633,6 +4638,16 @@ export interface HorseDecideOpts {
    * served fold calls only where it wins at the band's bottom. Never a raise, no draw. Off: byte-identical.
    */
   omahaFacingBetOwnRecordPricesBothWays?: boolean;
+  /**
+   * HIS LAST SHOWN BETS' POSTERIOR PRICES THE CALL BOTH WAYS (default OFF, read === true; version 2 of
+   * omahaFacingBetOwnRecordPricesBothWays, lead-16 regime-v2 2026-12-08): PLO4/PLO5 cash, heads-up, the bettor's
+   * first wager on the turn or river. His last 40 shown turn/river first bets update a Gamma posterior of his current
+   * ratio whose prior is his older ratio (HorseOmahaOwnRecordPosterior); the served call folds only where the posterior
+   * probability that it loses is at least 2/3 (the whole price re-run at the scale's 2/3-quantile still folds), the
+   * served fold calls only where the probability that calling wins is at least 2/3. Never a raise, no draw. Off:
+   * byte-identical.
+   */
+  omahaFacingBetOwnRecordPosteriorPrices?: boolean;
   /**
    * RECENCY-BLENDED TWO-WAY RIVER FREQUENCY PRIOR (default OFF, read === true; 2026-12-06): inside PLO4/PLO5 cash
    * heads-up river facing-bet pricing (omahaFacingBetPriorIsPeopleMeasured), reads the opponent's 7-day
@@ -16938,6 +16953,10 @@ function omahaFacingBetEvRule(
         noteFire(
           evCall ? 'omaha_own_record_both_ways_called' : 'omaha_own_record_both_ways_folded'
         );
+      if (ev.ownRecordPosterior && evCall !== ev.ownRecordPosterior.offCall)
+        noteFire(
+          evCall ? 'omaha_own_record_posterior_called' : 'omaha_own_record_posterior_folded'
+        );
       if (ev.riverFreqRecency?.changed && evCall !== ev.riverFreqRecency.offCall)
         noteFire('omaha_river_freq_recency_changed');
       if (ev.deepTurnRealization?.changed && evCall !== ev.deepTurnRealization.offCall)
@@ -16967,6 +16986,12 @@ function omahaFacingBetEvRule(
         noteDecisionRuleReceipt(
           evCall ? 'omaha_own_record_both_ways_called' : 'omaha_own_record_both_ways_folded',
           ev.ownRecordBothWays.offCall ? { action: 'call' } : { action: 'fold' },
+          decision
+        );
+      if (tele && ev.ownRecordPosterior && evCall !== ev.ownRecordPosterior.offCall)
+        noteDecisionRuleReceipt(
+          evCall ? 'omaha_own_record_posterior_called' : 'omaha_own_record_posterior_folded',
+          ev.ownRecordPosterior.offCall ? { action: 'call' } : { action: 'fold' },
           decision
         );
       if (tele && ev.riverFreqRecency?.changed && evCall !== ev.riverFreqRecency.offCall)
@@ -17013,6 +17038,12 @@ function omahaFacingBetEvRule(
       if (ev.ownRecordBothWays && evCall !== ev.ownRecordBothWays.offCall)
         noteDecisionRuleReceipt(
           evCall ? 'omaha_own_record_both_ways_called' : 'omaha_own_record_both_ways_folded',
+          decision,
+          changedTo
+        );
+      if (ev.ownRecordPosterior && evCall !== ev.ownRecordPosterior.offCall)
+        noteDecisionRuleReceipt(
+          evCall ? 'omaha_own_record_posterior_called' : 'omaha_own_record_posterior_folded',
           decision,
           changedTo
         );
@@ -17082,6 +17113,9 @@ type OmahaFacingBetEvAnswer = {
   /** omahaFacingBetOwnRecordPricesBothWays: his recent-record band changed the served verdict (offCall: the served
    *  one; shown: his shown turn/river bets read) */
   ownRecordBothWays?: { changed: true; offCall: boolean; shown: number };
+  /** omahaFacingBetOwnRecordPosteriorPrices: his last shown bets' posterior changed the served verdict (offCall: the
+   *  served one; ringN: his ring bets read) */
+  ownRecordPosterior?: { changed: true; offCall: boolean; ringN: number };
   /** omahaRiverFreqIsRecencyBlended: 7d recency two-way river frequency changed the facing-bet verdict */
   riverFreqRecency?: { changed: boolean; offCall: boolean };
   /** omahaDeepTurnRealizationIsDynamic: SPR + nut-redraw + river-aggression turn realization changed the verdict */
@@ -17298,6 +17332,8 @@ let omahaFacingBetEvCountMemo: {
   recencyOwnRecord: boolean;
   /** omahaFacingBetOwnRecordPricesBothWays */
   ownRecordBothWays: boolean;
+  /** omahaFacingBetOwnRecordPosteriorPrices */
+  ownRecordPosterior: boolean;
   /** omahaRiverFreqIsRecencyBlended */
   riverFreqRecency: boolean;
   /** omahaDeepTurnRealizationIsDynamic */
@@ -17601,6 +17637,12 @@ function omahaFacingBetEvCount(
     opts.omahaFacingBetPriorIsPeopleMeasured === true &&
     !isTournamentMode(gs) &&
     ((player.cards ?? []).length === 4 || (player.cards ?? []).length === 5);
+  // omahaFacingBetOwnRecordPosteriorPrices (default off): PLO4/PLO5 cash, inside #12116's heads-up people price
+  const ownRecordPosterior =
+    opts.omahaFacingBetOwnRecordPosteriorPrices === true &&
+    opts.omahaFacingBetPriorIsPeopleMeasured === true &&
+    !isTournamentMode(gs) &&
+    ((player.cards ?? []).length === 4 || (player.cards ?? []).length === 5);
   // omahaRiverFreqIsRecencyBlended (default off): 7d recency two-way river frequency inside #12116's heads-up price
   const riverFreqRecency =
     opts.omahaRiverFreqIsRecencyBlended === true &&
@@ -17697,6 +17739,7 @@ function omahaFacingBetEvCount(
     memo.betReadVer === betReadVer &&
     memo.recencyOwnRecord === recencyOwnRecord &&
     memo.ownRecordBothWays === ownRecordBothWays &&
+    memo.ownRecordPosterior === ownRecordPosterior &&
     memo.riverFreqRecency === riverFreqRecency &&
     memo.deepTurnRealization === deepTurnRealizationOn &&
     memo.hudRecencyBlend === hudRecencyBlend &&
@@ -18785,7 +18828,7 @@ function omahaFacingBetEvCount(
     recencyOwnRecord,
     riverMuckedBets,
     undefined,
-    ownRecordBothWays
+    ownRecordBothWays || ownRecordPosterior
   );
   if (telemetryOn(opts) && recencyOwnRecord && blendedBox.hit && answer) {
     const offAnswer = withRecordCensusSuspended(() =>
@@ -18905,6 +18948,81 @@ function omahaFacingBetEvCount(
       /* the served decision stands */
     }
   }
+  // omahaFacingBetOwnRecordPosteriorPrices (default off; HorseOmahaOwnRecordPosterior; version 2 of the block above):
+  // heads-up, the bettor's first wager on the turn or river, cash (one rule for every bettor). His last 40 shown
+  // turn/river first bets update the posterior of his current ratio (prior: his older ratio); the served call becomes
+  // a fold only where the posterior probability that it loses is at least 2/3 (the WHOLE price above re-run at the
+  // scale's 2/3-quantile still folds), the served fold a call only where it wins with probability 2/3 (re-run at the
+  // 1/3-quantile). The price is monotone in his share: an edge on the served side of 1 changes nothing and is never
+  // re-run. Acts only where version 1 left the decision. Never a raise; the strategy stream is put back after the
+  // re-run (it draws nothing a decision keeps).
+  if (
+    ownRecordPosterior &&
+    answer &&
+    !answer.ownRecordBothWays &&
+    ownRecordBox.input &&
+    ownRecordBox.bettorId &&
+    (answer.spot.street === 'turn' || answer.spot.street === 'river')
+  ) {
+    try {
+      const rec = omahaOwnShownRecordOf(
+        ownRecordBox.bettorId,
+        String(gs.gameVariant ?? '').toLowerCase()
+      );
+      const post = rec
+        ? omahaOwnRecordPosterior(rec, (st, pot) =>
+            omahaOwnRecordPeopleShareOf(st, pot, false, false)
+          )
+        : null;
+      if (post) {
+        if (telemetryOn(opts)) noteFire('omaha_own_record_posterior_read');
+        const served = answer.verdict.call;
+        const edge = served ? post.scaleHi : post.scaleLo;
+        const boxInput = ownRecordBox.input;
+        const edgeShare = (served ? edge < 1 : edge > 1)
+          ? withRecordCensusSuspended(
+              () =>
+                omahaPeoplePriorShare({ ...boxInput, ratioScale: edge, telemetry: false })?.share
+            )
+          : undefined;
+        if (
+          edgeShare !== undefined &&
+          (served ? edgeShare < ownRecordBox.share : edgeShare > ownRecordBox.share)
+        ) {
+          const rngPost = saveFastRandom();
+          let bound: OmahaFacingBetEvAnswer | null = null;
+          try {
+            bound = withRecordCensusSuspended(() =>
+              withBrainTelemetrySuspended(() =>
+                computeInner({ ...opts, telemetry: false }, recencyOwnRecord, false, false, edge)
+              )
+            );
+          } finally {
+            restoreFastRandom(rngPost);
+          }
+          const dir =
+            bound === null ? null : omahaOwnRecordPosteriorAnswer(served, bound.verdict.call);
+          // a fold the live current-nuts call floor would turn back into the call is not made (one exact receipt)
+          const nutsFloorHolds =
+            dir === 'fold' &&
+            opts.omahaRiverCurrentNutsCallFloor === true &&
+            omahaRiverCurrentNutsCallSpot(player, gs) !== null;
+          if (bound !== null && dir !== null && !nutsFloorHolds) {
+            answer = {
+              ...answer,
+              verdict: bound.verdict,
+              ...(bound.priced
+                ? { priced: bound.priced, pricedChanged: bound.pricedChanged ?? false }
+                : {}),
+              ownRecordPosterior: { changed: true, offCall: served, ringN: post.ringN },
+            };
+          }
+        }
+      }
+    } catch {
+      /* the served decision stands */
+    }
+  }
   omahaFacingBetEvCountMemo = {
     player,
     gs,
@@ -18942,6 +19060,7 @@ function omahaFacingBetEvCount(
     betReadVer,
     recencyOwnRecord,
     ownRecordBothWays,
+    ownRecordPosterior,
     riverFreqRecency,
     deepTurnRealization: deepTurnRealizationOn,
     hudRecencyBlend,

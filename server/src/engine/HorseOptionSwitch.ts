@@ -519,6 +519,9 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   // 2026-12-08 lead-16 regime-read (lead-15 PLO2SIDE design): a bettor's recent shown record prices the heads-up
   // turn/river call both ways (ships dark)
   'omahaFacingBetOwnRecordPricesBothWays',
+  // 2026-12-08 lead-16 regime-v2 (version 2 of the line above): his last 40 shown bets' posterior prices the heads-up
+  // turn/river call both ways at 2:1 odds (ships dark)
+  'omahaFacingBetOwnRecordPosteriorPrices',
   // 2026-11-26 PLO-OWNER lead-7: heads-up flop facing one bet, the V40 class cap priced against the bettor's range
   // on people-only flop shares for the call-or-fold check (ships dark)
   'omahaFlopPressureCapIsPriced',

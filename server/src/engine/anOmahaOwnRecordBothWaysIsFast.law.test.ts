@@ -61,7 +61,11 @@ describe('LAW: the recent own record both ways is cheap where it applies', () =>
     const a = src.indexOf(
       '// omahaFacingBetOwnRecordPricesBothWays (default off; HorseOmahaOwnRecordBothWays)'
     );
-    const b = src.indexOf('omahaFacingBetEvCountMemo = {', a);
+    // version 2's block (omahaFacingBetOwnRecordPosteriorPrices) follows this one and has its own law
+    const b = src.indexOf(
+      '// omahaFacingBetOwnRecordPosteriorPrices (default off; HorseOmahaOwnRecordPosterior',
+      a
+    );
     expect(a).toBeGreaterThan(0);
     expect(b).toBeGreaterThan(a);
     const block = src.slice(a, b);

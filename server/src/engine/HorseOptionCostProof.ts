@@ -84,6 +84,9 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   // the recent own record both ways (2026-12-08): six cells read, one band, one people-prior share and at most ONE
   // re-run of the served price, only where the band excludes his whole-record ratio
   omahaFacingBetOwnRecordPricesBothWays: 'engine/anOmahaOwnRecordBothWaysIsFast.law.test.ts',
+  // his last shown bets' posterior (2026-12-08, version 2): six cells and at most 40 ring bets read, two fixed-step
+  // Gamma quantiles, one people-prior share and at most ONE re-run of the served price, only where an edge is past 1
+  omahaFacingBetOwnRecordPosteriorPrices: 'engine/anOmahaOwnRecordPosteriorIsFast.law.test.ts',
   // the priced flop pressure cap: one sampled flop count where the V40 cap prices a weak made hand (2026-11-26)
   omahaFlopPressureCapIsPriced: 'engine/anOmahaFlopPressureCapPriceIsFast.law.test.ts',
   // the people-priced bare-overpair continuation (2026-11-27): one sampled flop count (the flop pressure cap's own,
