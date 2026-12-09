@@ -551,6 +551,11 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
   protected bountyRecoveryAudited = false;
   /** Report a broken immutable satellite award plan once, while exact retries continue. */
   private satelliteEntitlementUnreadableReported = false;
+  /**
+   * The satellite's last seat, read once from its frozen award plan. The plan
+   * never changes after entry closes, so one read per manager is the whole job.
+   */
+  private satelliteSeatLine: number | null = null;
   /** Bound outbox work per admission so one damaged event cannot own a slot. */
   protected static readonly BOUNTY_RECOVERY_BATCH = 4;
 
@@ -2574,7 +2579,57 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
                 }
                 break handForHandStage;
               }
-              payoutCount = awardDepth;
+              /*
+               * THE SATELLITE BUBBLE IS THE LAST SEAT (Dan 2026-12-08).
+               *
+               * Satellite 414b178c froze 19 seats at 25 and a 2-chip left over
+               * for 20th. Hand-for-hand used the award depth (20, seats plus the
+               * left-over place), so it started at 21 left and at 20 it
+               * announced "Bubble Burst" and resumed open dealing: Dan, 20th,
+               * was told he was in the money and was paid 2 chips. "We weren't
+               * truly on the bubble." The bubble a satellite plays for is the
+               * last seat, so hand-for-hand starts one off the seats; and once
+               * the field is inside the seats nothing reopens the deal: the
+               * satellite finish (checkSatelliteQualifierCompletion) awards every
+               * seat and no hand is dealt after it (Dan: "there should be ZERO
+               * HANDS DEALT AFTER").
+               */
+              let seatLine = this.satelliteSeatLine;
+              if (seatLine === null || seatLine === undefined) {
+                this.noteEliminationSweepStep('db:tournament_satellite_entitlements');
+                const { count: seatRows, error: seatErr } = await supabase
+                  .from('tournament_satellite_entitlements')
+                  .select('position', { count: 'exact', head: true })
+                  .eq('tournament_id', this.tournamentId)
+                  .eq('award_kind', 'seat_or_cash');
+                if (sweepStopped()) return;
+                if (
+                  seatErr ||
+                  typeof seatRows !== 'number' ||
+                  !Number.isSafeInteger(seatRows) ||
+                  seatRows < 0 ||
+                  seatRows > awardDepth
+                ) {
+                  if (!this.satelliteEntitlementUnreadableReported) {
+                    this.satelliteEntitlementUnreadableReported = true;
+                    reportError(
+                      new Error(
+                        `[Tournament:${this.tournamentId.slice(0, 8)}] hand-for-hand: satellite seat count unavailable (${seatErr?.message ?? `seat rows ${String(seatRows)} against award depth ${awardDepth}`}) - bubble state left unchanged`
+                      ),
+                      'Tournament.satellite_seat_line_unavailable'
+                    );
+                  }
+                  this.requestUrgentEliminationSweepAfter(
+                    TournamentManagerBase.UNRESOLVED_BUST_RETRY_MS
+                  );
+                  return;
+                }
+                seatLine = seatRows;
+                this.satelliteSeatLine = seatLine;
+              }
+              // No seat at all (a pool smaller than one ticket) pays one cash
+              // place: its award depth is that place.
+              payoutCount = seatLine > 0 ? seatLine : awardDepth;
             } else {
               // A bounty-only PKO (free entry, no guarantee, zero place pool)
               // pays nothing for finishing position, so it has no money bubble.
@@ -2681,6 +2736,11 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
                 if (sweepStopped()) return;
               }
             } else if (this.handForHandActive && playingNow <= payoutCount) {
+              // Inside a satellite's seats there is no money to play into: the
+              // satellite finish awards every seat. Keep the tables parked and
+              // announce nothing; reopening the deal here is the hand dealt
+              // after the seats that Dan ruled out (2026-12-08).
+              if (isSatellite) break handForHandStage;
               // Bubble burst — resume normal play
               this.handForHandActive = false;
               this.stopHandForHandSync();

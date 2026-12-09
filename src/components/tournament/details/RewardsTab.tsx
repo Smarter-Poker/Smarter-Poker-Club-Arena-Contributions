@@ -99,6 +99,7 @@ import { useTournamentPrizeFunding } from '../../../hooks/useTournamentPrizeFund
 import type { TournamentTabProps, PayoutPlace, TournamentEntry } from './types';
 import { isRecordedSatelliteQualifier } from '../../../utils/satelliteQualification';
 import { useSatelliteAwards, satelliteAwardLabel } from './useSatelliteAwards';
+import { useSatelliteAwardPlan } from './useSatelliteAwardPlan';
 import { tournamentChipRanks } from '../../../utils/tournamentChipRanks';
 import { useMyPlayers } from './useMyPlayers';
 import MyPlayersCard from './MyPlayersCard';
@@ -631,10 +632,12 @@ export default function RewardsTab({
    * the stored ladder anyway, so FE93D011 read "1st 63.52% 515, 2nd 36.48%
    * 295" when eight players had been awarded 100 each and a ninth 10.
    *
-   * The target's price is not on this row and is not in the props, so the seat
-   * count is NOT computed here: a finished satellite prints what was recorded
-   * per player, and any other satellite says that it pays seats and stops. The
-   * one figure quoted before the finish is `satellite_seats`, the advertised
+   * The seat count is NOT computed here: a finished satellite prints what was
+   * recorded per player. Once entry closes, the plan the database froze (seats,
+   * ticket value and the left over with the place it pays) is read through
+   * fn_ca_satellite_award_plan and printed as it is (Dan 2026-12-08: "it doesn't
+   * show how many places are paid out after the rebuy period ends"). Before
+   * entry closes the one figure quoted is `satellite_seats`, the advertised
    * count the settlement refuses to fall short of.
    */
   const satelliteAwards = useMemo(() => {
@@ -651,6 +654,19 @@ export default function RewardsTab({
     return { seatWinners, finishers, paidCount: paid.length };
   }, [isSatellite, isComplete, entries, tournament]);
   const advertisedSeats = isSatellite ? Math.floor(num(t.satellite_seats)) : 0;
+  const awardPlanView = useSatelliteAwardPlan(
+    tournamentId,
+    isSatellite && (isFinalised || isComplete) && !isCancelled
+  );
+  const awardPlan = awardPlanView.plan;
+  /* The left over is its own finishing place only when it sits below the last
+     seat; a field smaller than the seats folds it into that seat's award. */
+  const leftOverPlace =
+    awardPlan && awardPlan.remainderValue > 0 && awardPlan.remainderPosition !== null
+      ? awardPlan.remainderPosition
+      : null;
+  const leftOverIsOwnPlace =
+    !!awardPlan && leftOverPlace !== null && leftOverPlace > awardPlan.seats;
 
   /**
    * PROVISIONAL means the figures can still move. Two independent reasons, and
@@ -1016,6 +1032,11 @@ export default function RewardsTab({
                 {chips(satelliteAwards.paidCount)}{' '}
                 {satelliteAwards.paidCount === 1 ? 'Player' : 'Players'} Awarded
               </span>
+            ) : awardPlan ? (
+              <span className="tl-section-note">
+                {chips(awardPlan.seats)} {awardPlan.seats === 1 ? 'Seat' : 'Seats'} Into The Target
+                Event
+              </span>
             ) : (
               <span className="tl-section-note">Seats Into The Target Event</span>
             )
@@ -1099,7 +1120,30 @@ export default function RewardsTab({
             </div>
           )}
 
-          {isSatellite && !satelliteAwards && advertisedSeats > 0 && (
+          {isSatellite && !satelliteAwards && awardPlan && (
+            <>
+              <div className="tl-stat">
+                <span className="tl-stat__label">Seats Awarded</span>
+                <span className="tl-stat__value">{chips(awardPlan.seats)}</span>
+                <span className="tl-stat__sub">
+                  {unitMoney(awardPlan.ticketValue)} Each, Into The Target Event
+                </span>
+              </div>
+              {leftOverPlace !== null && (
+                <div className="tl-stat">
+                  <span className="tl-stat__label">Left Over</span>
+                  <span className="tl-stat__value">{unitMoney(awardPlan.remainderValue)}</span>
+                  <span className="tl-stat__sub">
+                    {leftOverIsOwnPlace
+                      ? `Paid To ${ordinal(leftOverPlace)} Place`
+                      : `Added To The ${ordinal(leftOverPlace)} Place Award`}
+                  </span>
+                </div>
+              )}
+            </>
+          )}
+
+          {isSatellite && !satelliteAwards && !awardPlan && advertisedSeats > 0 && (
             <div className="tl-stat">
               <span className="tl-stat__label">Seats Advertised</span>
               <span className="tl-stat__value">{chips(advertisedSeats)}</span>
@@ -1352,17 +1396,67 @@ export default function RewardsTab({
                 );
               })}
             </ul>
+          ) : awardPlan && !isComplete ? (
+            /* The frozen plan, place by place: every seat, then the left over
+               on its own line with the place it pays (Dan 2026-12-08). */
+            <ul className="tl-list rw-list" data-testid="satellite-award-plan">
+              {awardPlan.seats > 0 && (
+                <li
+                  className={[
+                    'tl-row',
+                    'rw-row',
+                    heroFinish !== null && heroFinish <= awardPlan.seats ? 'tl-row--hero' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                >
+                  <span className="tl-rank rw-rank">
+                    {awardPlan.seats === 1 ? '1st' : `1st - ${ordinal(awardPlan.seats)}`}
+                  </span>
+                  <span className="rw-row__mid">
+                    <span className="tl-name">
+                      {chips(awardPlan.seats)} {awardPlan.seats === 1 ? 'Seat' : 'Seats'} Into The
+                      Target Event
+                    </span>
+                  </span>
+                  <span className="tl-num tl-num--accent rw-prize">
+                    {unitMoney(awardPlan.ticketValue)} Ticket
+                  </span>
+                </li>
+              )}
+              {leftOverIsOwnPlace && leftOverPlace !== null && (
+                <li
+                  className={[
+                    'tl-row',
+                    'rw-row',
+                    heroFinish === leftOverPlace ? 'tl-row--hero' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                >
+                  <span className="tl-rank rw-rank">{ordinal(leftOverPlace)}</span>
+                  <span className="rw-row__mid">
+                    <span className="tl-name">Left Over Prize Pool</span>
+                  </span>
+                  <span className="tl-num tl-num--accent rw-prize">
+                    {unitMoney(awardPlan.remainderValue)}
+                  </span>
+                </li>
+              )}
+            </ul>
           ) : (
             <div className="tl-empty">
               This Satellite Awards Tickets Into The Target Event
               <span className="tl-empty__hint">
                 {isComplete
                   ? 'No Award Was Recorded Per Player For This Event.'
-                  : advertisedSeats > 0
-                    ? `${chips(advertisedSeats)} ${
-                        advertisedSeats === 1 ? 'Seat Is' : 'Seats Are'
-                      } Advertised. The Final Number Is Set By The Prize Pool When The Event Ends.`
-                    : 'The Number Of Seats Is Set By The Prize Pool When The Event Ends.'}
+                  : awardPlanView.failed
+                    ? 'The Seat Count Could Not Be Read. Reopen Rewards To Try Again.'
+                    : advertisedSeats > 0
+                      ? `${chips(advertisedSeats)} ${
+                          advertisedSeats === 1 ? 'Seat Is' : 'Seats Are'
+                        } Advertised. The Final Number Is Set By The Prize Pool When Late Registration And Rebuys Close.`
+                      : 'The Number Of Seats Is Set By The Prize Pool When Late Registration And Rebuys Close.'}
               </span>
             </div>
           )

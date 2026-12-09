@@ -340,7 +340,10 @@ describe('late-registration capacity authority', () => {
     expect(reprice).toContain('return complete');
   });
 
-  it('uses the immutable satellite entitlement depth for hand-for-hand', () => {
+  // Dan 2026-12-08: the bubble a satellite plays for is its LAST SEAT, not the
+  // award depth (which also counts a left-over cash place), and the deal never
+  // reopens inside the seats (aSatelliteBubbleIsTheLastSeat.test.ts runs it).
+  it('uses the immutable satellite entitlement plan for hand-for-hand', () => {
     const h4h = ELIMINATIONS.slice(
       ELIMINATIONS.indexOf('handForHandStage:'),
       ELIMINATIONS.indexOf('if (completedStage(9))')
@@ -352,7 +355,11 @@ describe('late-registration capacity authority', () => {
     expect(satelliteBranch).toBeGreaterThan(-1);
     expect(h4h).toContain("'fn_get_tournament_satellite_entitlement_depth'");
     expect(h4h).toContain('entitlement?.ready !== true');
-    expect(h4h).toContain('payoutCount = awardDepth');
+    expect(h4h).toContain('payoutCount = seatLine > 0 ? seatLine : awardDepth');
+    expect(h4h).toContain("from('tournament_satellite_entitlements')");
+    expect(h4h).toContain("eq('award_kind', 'seat_or_cash')");
+    expect(h4h).toContain('seatRows > awardDepth');
+    expect(h4h).toContain('if (isSatellite) break handForHandStage;');
     expect(h4h).toContain('if (awardDepth === 0)');
     expect(h4h).toContain("reason: 'satellite_has_no_awards'");
     expect(h4h).toContain('Tournament.satellite_entitlement_depth_unavailable');

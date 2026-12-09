@@ -63,6 +63,14 @@ export interface TournamentResult {
   name?: string;
   /** Finishing position. null while still in play or if the row is unreadable. */
   finishPlace: number | null;
+  /**
+   * A satellite bust's place and prize are provisional until the satellite
+   * settles: the settlement ranks every bust again and pays the left over
+   * (Dan 2026-12-08: 414b178c showed "19th, 0" for a recorded "20th, 2").
+   * While true the card says Pending; the ranking host clears it from the
+   * settled row.
+   */
+  resultProvisional?: boolean;
   /** Immutable satellite award. Ranked awards retain their place and equal qualifiers share an unranked result. */
   satelliteQualification?: {
     targetId: string;
@@ -381,7 +389,13 @@ export function publishSessionSummary(payload: SessionSummaryPayload, broadcast 
         tournament: {
           ...payload.tournament!,
           finishPlace: payload.tournament!.finishPlace ?? pending.tournament.finishPlace,
-          prize: payload.tournament!.prize || pending.tournament.prize,
+          /* A satellite's settled result replaces its provisional one outright:
+             the settled prize is the recorded one even where it is lower. */
+          prize:
+            pending.tournament.resultProvisional === true &&
+            payload.tournament!.resultProvisional === false
+              ? payload.tournament!.prize
+              : payload.tournament!.prize || pending.tournament.prize,
         },
       };
       emit();

@@ -490,7 +490,9 @@ export default function TournamentRankingCard({
   }, [dismiss]);
 
   const qualification = result.satelliteQualification;
-  const place = result.finishPlace;
+  /* A provisional satellite place is not shown anywhere on the card (the
+     medal, the share line, the Place tile): it can still move at settlement. */
+  const place = !qualification && result.resultProvisional === true ? null : result.finishPlace;
   const eventName = formatTournamentTitle(result.name || tableName || 'Tournament');
   const totalWon = (result.prize || 0) + (result.bountyWinnings || 0);
   /* MYSTERY BOUNTY (section 43). Cents, and absent on any non-mystery event. */
@@ -536,7 +538,12 @@ export default function TournamentRankingCard({
      yet known, so the card says Pending, never 0. A real out-of-the-money 0
      always arrives WITH a place (the same commit writes both), so it still
      prints as the number it is. */
-  const settlementPending = !qualification && place == null && payoutCents <= 0;
+  /* A satellite bust before the satellite settles is the same state: its place
+     is re-ranked and its left over is paid only at the settlement (Dan
+     2026-12-08: "19th, 0" on a recorded "20th, 2"). */
+  const resultProvisional = !qualification && result.resultProvisional === true;
+  const settlementPending =
+    resultProvisional || (!qualification && place == null && payoutCents <= 0);
   const payoutDisplay = settlementPending
     ? 'Pending'
     : `${moneyAtUnit(payoutAmount, unitCents)}${moneySuffixAtUnit(unitCents)}`;

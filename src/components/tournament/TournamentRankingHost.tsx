@@ -248,6 +248,31 @@ export function TournamentRankingHost() {
     };
   }, [tournamentId, reportUserId, finishSequence, finishPlace, satelliteQualification]);
 
+  /**
+   * A SATELLITE BUST WAITS FOR THE SATELLITE (Dan 2026-12-08). Satellite
+   * 414b178c showed "19th, Total Payout 0" for a finish settled 40 seconds
+   * later as "20th, 2" (the left over). The watch lives in
+   * services/satelliteBustWatch, loaded on demand: this host is in the chunk
+   * every player downloads before first paint.
+   */
+  const reportIsSatellite = payload?.tournament?.isSatellite === true;
+  useEffect(() => {
+    if (!tournamentId || !reportIsSatellite || satelliteQualification) return;
+    if (!reportUserId || reportUserId !== readLocalSession()?.userId) return;
+    let stop: (() => void) | null = null;
+    let cancelled = false;
+    import('../../services/satelliteBustWatch').then(
+      (m) => {
+        if (!cancelled) stop = m.watchSatelliteBust(tournamentId, reportUserId);
+      },
+      (err) => reportError(err, 'TournamentRankingHost.satellite_bust_watch_load_failed')
+    );
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [tournamentId, reportIsSatellite, reportUserId, satelliteQualification]);
+
   /* ═══════════════════════════════════════════════════════════════════════
      HEADS UP REMATCH (Dan 2026-11-08). See src/services/headsUpRematch.ts.
 

@@ -31,8 +31,15 @@ const h = vi.hoisted(() => ({
     error: { message: string } | null;
   }> | null,
   from: vi.fn(),
+  rpc: vi.fn(),
+  plan: { data: null, error: null } as { data: unknown; error: { message: string } | null },
+  session: { userId: 'viewer' } as { userId: string } | null,
 }));
-vi.mock('../../src/lib/supabase', () => ({ supabase: { from: h.from } }));
+vi.mock('../../src/lib/authUtils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/lib/authUtils')>()),
+  readLocalSession: () => h.session,
+}));
+vi.mock('../../src/lib/supabase', () => ({ supabase: { from: h.from, rpc: h.rpc } }));
 vi.mock('../../src/utils/errorReporter', () => ({ reportError: vi.fn() }));
 vi.mock('../../src/components/tournament/MysteryBountyPanel', () => ({ default: () => null }));
 
@@ -142,6 +149,10 @@ beforeEach(() => {
   h.error = null;
   h.pending = null;
   h.pages = null;
+  h.plan = { data: null, error: null };
+  h.session = { userId: 'viewer' };
+  h.rpc.mockReset();
+  h.rpc.mockImplementation(() => ({ abortSignal: () => Promise.resolve(h.plan) }));
   h.from.mockReset();
   h.from.mockImplementation(() => {
     const result =
@@ -380,4 +391,133 @@ it('retires receipt evidence when the viewer changes without changing the event'
   });
   expect(container.textContent).not.toContain('1 Ticket');
   expect(container.textContent).toContain('Details Are Unavailable');
+});
+
+/**
+ * THE FROZEN PLAN, ONCE ENTRY CLOSES (Dan 2026-12-08).
+ *
+ * "the rewards inside of satellites is broken. it doesn't show how many places
+ * are paid out after the rebuy period ends" / "there was a smaller left over
+ * amount, but that needs to be displayed inside the 'rewards'". Satellite
+ * 414b178c closed entry with a 477 pool and a 25 ticket: the database froze 19
+ * seats and 2 chips left over to 20th, and Rewards still read "1 Seat Is
+ * Advertised". The plan is read, never recomputed.
+ */
+describe('Rewards on a satellite after entry closes', () => {
+  const running = ENTRIES.slice(0, 12).map((e) => ({
+    ...e,
+    status: 'playing' as const,
+    position: undefined,
+    prize: undefined,
+    chips: 10000,
+  }));
+  const live = (overrides: Record<string, unknown> = {}) =>
+    props(
+      { status: 'RUNNING', prize_pool: 477, prize_pool_finalized: true, ...overrides },
+      running
+    );
+  const PLAN_414B178C = {
+    ok: true,
+    ready: true,
+    seats: 19,
+    ticket_value: 25,
+    source_pool: 477,
+    remainder_value: 2,
+    remainder_position: 20,
+  };
+
+  it('prints the seats awarded and the left over with the place it pays', async () => {
+    h.plan = { data: PLAN_414B178C, error: null };
+    const { container } = render(<RewardsTab {...live()} />);
+    await waitFor(() => expect(tiles(container)).toMatchObject({ 'Seats Awarded': '19' }));
+    expect(h.rpc).toHaveBeenCalledWith('fn_ca_satellite_award_plan', {
+      p_tournament_id: 'fe93d011-d3f3-4e41-82e4-f7b5ca98547b',
+    });
+    expect(tiles(container)).toMatchObject({ 'Left Over': '2' });
+    expect(tiles(container)).not.toHaveProperty('Seats Advertised');
+    const text = container.textContent ?? '';
+    expect(text).toContain('19 Seats Into The Target Event');
+    expect(text).toContain('Paid To 20th Place');
+    expect(text).not.toContain('Advertised');
+    expect(rows(container)).toEqual([
+      ['1st - 19th', '19 Seats Into The Target Event', '25 Ticket'],
+      ['20th', 'Left Over Prize Pool', '2'],
+    ]);
+  });
+
+  it('prints no left over line when the pool divides exactly', async () => {
+    h.plan = {
+      data: { ...PLAN_414B178C, source_pool: 475, remainder_value: 0, remainder_position: null },
+      error: null,
+    };
+    const { container } = render(<RewardsTab {...live({ prize_pool: 475 })} />);
+    await waitFor(() => expect(tiles(container)).toMatchObject({ 'Seats Awarded': '19' }));
+    expect(tiles(container)).not.toHaveProperty('Left Over');
+    expect(rows(container)).toEqual([
+      ['1st - 19th', '19 Seats Into The Target Event', '25 Ticket'],
+    ]);
+  });
+
+  it('does not ask for a plan while entry is still open', () => {
+    const { container } = render(<RewardsTab {...live({ prize_pool_finalized: false })} />);
+    expect(h.rpc).not.toHaveBeenCalled();
+    expect(tiles(container)).toMatchObject({ 'Seats Advertised': '1' });
+    expect(container.textContent).toContain('When Late Registration And Rebuys Close');
+  });
+
+  it('keeps the advertised count for a guest, who is not granted the plan', () => {
+    h.session = null;
+    h.plan = { data: PLAN_414B178C, error: null };
+    const { container } = render(<RewardsTab {...live()} />);
+    expect(h.rpc).not.toHaveBeenCalled();
+    expect(tiles(container)).toMatchObject({ 'Seats Advertised': '1' });
+    expect(container.textContent).not.toContain('Could Not Be Read');
+  });
+
+  it('says the seat count could not be read instead of guessing one', async () => {
+    h.plan = { data: null, error: { message: 'plan unavailable' } };
+    const { container } = render(<RewardsTab {...live()} />);
+    await waitFor(() =>
+      expect(container.textContent).toContain('The Seat Count Could Not Be Read')
+    );
+    expect(tiles(container)).not.toHaveProperty('Seats Awarded');
+    expect(rows(container)).toHaveLength(0);
+  });
+});
+
+describe('parseSatelliteAwardPlan', () => {
+  it('accepts only a frozen, well formed plan', async () => {
+    const { parseSatelliteAwardPlan } =
+      await import('../../src/components/tournament/details/useSatelliteAwardPlan');
+    expect(
+      parseSatelliteAwardPlan({
+        ok: true,
+        ready: true,
+        seats: 19,
+        ticket_value: 25,
+        source_pool: 477,
+        remainder_value: 2,
+        remainder_position: 20,
+      })
+    ).toEqual({
+      seats: 19,
+      ticketValue: 25,
+      sourcePool: 477,
+      remainderValue: 2,
+      remainderPosition: 20,
+    });
+    expect(parseSatelliteAwardPlan({ ok: true, ready: false })).toBeNull();
+    expect(parseSatelliteAwardPlan({ ok: false, reason: 'not_found' })).toBeNull();
+    expect(parseSatelliteAwardPlan(null)).toBeNull();
+    expect(
+      parseSatelliteAwardPlan({
+        ok: true,
+        ready: true,
+        seats: 'x',
+        ticket_value: 25,
+        source_pool: 1,
+        remainder_value: 0,
+      })
+    ).toBeNull();
+  });
 });
